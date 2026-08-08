@@ -1,0 +1,92 @@
+# Repository Guidelines
+
+## Project Overview
+
+Real-time multiplayer "UNO No Mercy" web game: every brutal No Mercy card (Draw 6/10 stacking, Skip Everyone, Discard All, Color Roulette, 7-swap, 0-rotate, 25-card Mercy elimination) in a fast browser game. No login required (Supabase anonymous auth); 2–10 player rooms; VS-Bot single-player; AI agents can play a seat via built-in WebMCP tools.
+
+This is a **personal fork** worked on directly on `main`: use pnpm, commit after each coherent change. Upstream conventions (npm/CI) stay untouched.
+
+## Architecture & Data Flow
+
+Three runtime layers:
+
+1. **Frontend SPA** (`frontend/`, Vue 3 + Vite + Pinia). No vue-router: `frontend/src/App.vue` is a hand-rolled screen state machine over the URL shim `frontend/src/utils/routes.ts` (`parseRoute`/`routePath`/`navigate`; routes `/`, `/leaderboard`, `/p/<code>`; `?join=` invite links preserved on pushState).
+2. **Authoritative multiplayer server** (`game-server/`, standalone Cloudflare Worker + Durable Objects). One `GameRoomDO` per room code holds the engine; `frontend/src/stores/multiplayerStore.ts` is a **thin mirror** — sends `ClientMsg` intents over WebSocket (`VITE_GAME_SERVER_URL`, `GET /room/<code>/ws`; HTTP `POST /rooms`, `GET /public-rooms`, `GET /health`), renders personalized `ServerMsg` snapshots. Comments mentioning Supabase "broadcast" describe the **retired** flow — ignore them.
+3. **Supabase** — auth (anonymous + email), profiles, `game_results` (RLS owner-select-only), leaderboards via `SECURITY DEFINER` reader RPCs.
+
+Single-player: `gameStore` runs the same `shared/engine` in-browser (`seededRng` for the daily challenge). Engine functions mutate `EngineState` in place and return `EngineEvent[]`; hosts (`gameStore`, `GameRoomDO`) map events to UI/animation/sounds or `event` frames.
+
+Wire protocol: `shared/protocol.ts` is canonical (`ClientMsg`: auth/ping/leave/rename/kick/start/voice-join/intent; `ServerMsg`: hello/presence/pong/snapshot/event/voice-token/error; error codes: unauthorized, bad-message, room-not-found, room-full, not-host, not-started, already-started, need-players, not-in-lobby, invalid-intent, voice-unavailable). `game-server/src/protocol.ts` just re-exports it.
+
+WebMCP layer (`frontend/src/mcp/`) wraps the live Pinia stores; lazy-loaded SDK; exposed as `document.modelContext`, mcp-b `TabServerTransport`, and `window.__unoMcp`.
+
+## Key Directories
+
+- `frontend/` — the SPA. `src/stores/` (Pinia), `src/components/` (`game/`, `ui/`), `src/composables/` (`useX`), `src/utils/` (rules, card generator, helpers), `src/mcp/`, `src/lib/supabase.ts`, `src/assets/` (generated card SVGs + webp).
+- `shared/` — game engine (`engine/{types,rules,deck,engine,index}.ts`) + `protocol.ts`. No package.json; consumed via TS path aliases `@engine`, `@protocol`.
+- `game-server/` — Worker: `src/{index,game,auth,seats,roomGc,voice}.ts`.
+- `supabase/` — SQL files run manually in the Supabase SQL Editor (additive, ordered) + `migrations/`.
+- `functions/` — Cloudflare **Pages Functions at the repo root** (the Pages project root is the repo root, output `frontend/dist`): `p/[code].js` (OG-tag rewrite), `api/geo.js` (country echo). A `frontend/functions/` dir would be silently ignored.
+- `supabase-proxy/` — optional Worker reverse-proxying Supabase traffic (incl. Realtime WS) for blocked regions.
+- `promo-video/` — Remotion video project; unrelated to game code, leave alone.
+- `cards/`, `cards-svgs/`, `cards-images/` — reference assets; `docs/` — design plans (read before touching those subsystems).
+
+## Development Commands
+
+All from `frontend/` (there is no root package.json):
+
+```bash
+cd frontend
+pnpm install        # pnpm is the package manager here (pnpm-lock.yaml)
+pnpm dev            # vite dev server → http://localhost:5173
+pnpm build          # vue-tsc -b && vite build  ← the real gate (typecheck + prod build)
+pnpm test           # vitest run (see Testing & QA)
+pnpm preview        # serve the production build
+```
+
+`game-server/`: `pnpm dev` (`wrangler dev`), `pnpm deploy` (`wrangler deploy`), `pnpm typecheck` (`tsc --noEmit`). `supabase-proxy/`: `pnpm dev` / `pnpm deploy`.
+
+Env: `frontend/.env` (copy `.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_GAME_SERVER_URL` (defaults to the production Worker). Optional `VITE_SUPABASE_PROXY_URL` switches the client to the proxy. `.env` is gitignored — never commit it.
+
+Deploy: Cloudflare Pages auto-deploys `main` (repo root, output `frontend/dist`). **The game-server Worker is NOT auto-deployed** — merging only ships the SPA; run `cd game-server && pnpm deploy` explicitly (needs `npx wrangler login` or `CLOUDFLARE_API_TOKEN`), then smoke-check `curl https://uno-game-server.shekhaliul44.workers.dev/health`.
+
+## Code Conventions & Common Patterns
+
+- TypeScript: strict, `erasableSyntaxOnly` (no TS `enum` — use string union types / const objects), `noUnusedLocals`/`noUnusedParameters`, `@/` → `src/` alias.
+- Pinia: setup style `defineStore('x', () => {...})`. Stores are the DI layer — instantiate at the top of components/composables.
+- Composables: `use<Domain>.ts`; singleton instances for sound/music, per-instance hooks otherwise.
+- Engine (`shared/engine`): pure functions, mutate `EngineState` in place, return `EngineEvent[]`; no classes or framework code. Edit protocol messages in `shared/protocol.ts` only.
+- UI: icons from `lucide-vue-next` — never emoji glyphs in UI chrome (country-flag emoji on leaderboards/profiles excepted). Color-zoned: hazard yellow = daily/streak, alert red = primary create, neon cyan = multiplayer, neutral = practice/meta.
+- CSS: Tailwind v4 `@theme static` in `frontend/src/style.css` is the single token source. Spacing scale is `--spacing-0..4` then `6, 8, 12, 16, 24` — there is **no** `--spacing-5`/7/9. An undefined CSS var silently invalidates its declaration (e.g. `padding: var(--spacing-4) var(--spacing-5)` → zero padding). After using any unconfirmed token, verify computed style in the browser.
+- Supabase errors: feature-detect every `SECURITY DEFINER` RPC (probe once, hide the surface on error) — copy `frontend/src/composables/useRanks.ts` / `useLeaderboard.ts` / `useProfile.ts`. Never widen `game_results` RLS; public reads go through definer functions.
+- Async: stores expose async actions; multiplayer intents are optimistic with rollback on server error; reconnect uses exponential backoff.
+- Hard-won operational notes (CSS gotchas, Pages/Supabase pitfalls, data-quality gates) also live in `CLAUDE.md` — read it before touching CSS, Supabase SQL, or deploys.
+
+## Important Files
+
+- `frontend/src/App.vue` — screen state machine; boot order: `authStore.initialize()` → `restoreActiveGame()` (room persisted in localStorage under `uno_mp_room`) / `?join=` guest sign-in; heavy views code-split via `defineAsyncComponent`.
+- `frontend/src/stores/multiplayerStore.ts` — WebSocket client; `GAME_SERVER` from `VITE_GAME_SERVER_URL`; `sendIntent` (optimistic + rollback), `handleServerMsg`.
+- `frontend/src/lib/supabase.ts` — client creation (proxy URL fallback), throws if env missing; exports `GameRow`/`GamePlayerRow`/`UserProfile`.
+- `shared/engine/index.ts` — engine public API barrel: `canPlayCard`, `playCard(s, playerId, cardId, opts?)`, `drawCardToHand`, `advanceTurn`, `checkMercyRule`, `rotateHands`, `swapHands`/`skipSwap`, `setRouletteColor`, `selectDiscardAllTop`, `generateFullDeck`, `shuffleDeck`, score/turn helpers.
+- `shared/protocol.ts` — the wire contract (see Architecture).
+- `game-server/src/index.ts` — Worker router + `GameRoomDO` (3-candidate room placement lottery, WebSocket auth via Supabase token introspection, single alarm multiplexing UNO-catch window / turn grace / room GC).
+- `game-server/src/roomGc.ts` — GC windows: public rooms 10 min, private invite-link rooms 60 min.
+- `frontend/vite.config.ts` — vitest config, aliases (`@`, `@engine`, `@protocol`), and `test.include` that also pulls `../shared/engine/**/*.test.ts` and `../game-server/src/**/*.test.ts`.
+
+## Runtime/Tooling Preferences
+
+- **pnpm** everywhere (`frontend/pnpm-lock.yaml` + `frontend/pnpm-workspace.yaml`). Never `npm install`. Do not commit changes to the upstream `package-lock.json` files, and do not touch `.github/workflows/ci.yml` (CI uses `npm ci` — upstream's flow, works in GitHub).
+- Node 18+ (CI runs Node 22). Vite 7, Vitest 4, `vue-tsc`, Tailwind CSS 4, GSAP (plugins CSSPlugin/Flip/MotionPathPlugin registered in `main.ts`; global reduced-motion guard).
+- Git: work directly on `main`; commit after each coherent change with a descriptive message; `.env` stays untracked.
+- Cloudflare: game-server deploy is manual and interactive (`wrangler login`); verify with `/health` afterward.
+
+## Testing & QA
+
+- Vitest, run from `frontend/` with `pnpm test`. `test.include` covers: `frontend/src/**/*.{test,spec}.*`, `../shared/engine/**/*.test.ts`, `../game-server/src/**/*.test.ts` — the game-server has no test runner of its own, so put pure logic in its own module (like `roomGc.ts`, `seats.ts`) and test it here.
+- Naming: engine tests `shared/engine/__tests__/engine.test.ts`; store tests `frontend/src/stores/__tests__/*.test.ts`; util specs colocated `*.spec.ts`.
+- Before pushing: `pnpm build` (the vue-tsc gate) + `pnpm test`.
+- Data-quality gate: multiplayer walkover wins record near-zero cards; speed/efficiency records and achievements filter on `cards_played_total >= 5` — keep that filter consistent between `supabase/` SQL (`public_profile`, `weekly_spotlights`) and `frontend/src/utils/achievements.ts` (which has an agreement test suite for exactly this).
+
+## Others
+
+- 用中文和用户交流
