@@ -21,6 +21,7 @@ export {
 export {
     DEFAULT_STACKING_MODE,
     canPlayCard,
+    canChainCards,
     getDrawValue,
     getNextPlayerIndex,
     calculateNextPlayerIndex,
@@ -43,6 +44,8 @@ export {
     applyScoresToWinner,
     advanceTurn,
     playCard,
+    playCards,
+    acceptSkipStack,
     applyCardEffect,
     resolveDiscardAllTop,
     selectDiscardAllTop,

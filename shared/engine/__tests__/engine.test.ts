@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Card, EngineEvent, EngineState, Player } from '../types'
 import { generateFullDeck, getDeckBreakdown } from '../deck'
-import { canPlayCard } from '../rules'
+import { canChainCards, canPlayCard } from '../rules'
 import {
-    playCard,
-    rouletteDrawStep,
-    finishRouletteTurn,
-    selectDiscardAllTop,
+    acceptSkipStack,
     drawCardToHand,
     eliminatePlayer,
+    finishRouletteTurn,
+    playCard,
+    playCards,
+    rouletteDrawStep,
+    selectDiscardAllTop,
+    setRouletteColor,
 } from '../engine'
 
 function card(id: string, color: Card['color'], type: Card['type'], value?: number): Card {
@@ -34,6 +37,8 @@ function makeState(overrides: Partial<EngineState> = {}): EngineState {
         gameState: 'PLAYING',
         winnerId: null,
         rouletteTargetColor: null,
+        rouletteInitiatorId: null,
+        skipStack: 0,
         pendingDiscardAllCards: [],
         swapInitiatorId: null,
         hasCalledUno: {},
@@ -337,5 +342,251 @@ describe('mercy rule', () => {
         expect(s.gameState).toBe('GAME_OVER')
         expect(ev.some(e => e.t === 'ELIMINATED')).toBe(true)
         expect(ev.some(e => e.t === 'GAME_OVER')).toBe(true)
+    })
+})
+
+describe('canChainCards', () => {
+    it('chains two same-value numbers of different colors on a matching pile', () => {
+        const blue5 = card('c-b5', 'blue', 'number', 5)
+        expect(canChainCards([red5, blue5], red5, 'red', 0, 'official')).toBe(true)
+    })
+
+    it('chains two skips of different colors', () => {
+        const redSkip = card('c-rs', 'red', 'skip')
+        const blueSkip = card('c-bs', 'blue', 'skip')
+        expect(canChainCards([redSkip, blueSkip], redSkip, 'red', 0, 'official')).toBe(true)
+    })
+
+    it('chains colored draw cards with equal draw values across colors', () => {
+        const redD2 = card('c-rd2', 'red', 'draw2')
+        const blueD2 = card('c-bd2', 'blue', 'draw2')
+        expect(canChainCards([redD2, blueD2], redD2, 'red', 0, 'official')).toBe(true)
+    })
+
+    it('chains two wildReverseDraw4 cards', () => {
+        const a = card('c-wrd4a', 'wild', 'wildReverseDraw4')
+        const b = card('c-wrd4b', 'wild', 'wildReverseDraw4')
+        expect(canChainCards([a, b], a, 'red', 0, 'official')).toBe(true)
+    })
+
+    it('rejects a draw2 + draw4 chain (different draw values)', () => {
+        const d2 = card('c-d2', 'red', 'draw2')
+        const d4 = card('c-d4', 'blue', 'draw4')
+        expect(canChainCards([d2, d4], d2, 'red', 0, 'official')).toBe(false)
+    })
+
+    it('rejects draw4 + wildReverseDraw4 (same value, different wild-ness)', () => {
+        const d4 = card('c-d4c', 'red', 'draw4')
+        const wrd4 = card('c-wrd4', 'wild', 'wildReverseDraw4')
+        expect(canChainCards([d4, wrd4], d4, 'red', 0, 'official')).toBe(false)
+    })
+
+    it('rejects chains containing a plain wild, roulette, 0, or 7 anywhere', () => {
+        const wild = card('c-wild', 'wild', 'wild')
+        const roulette = card('c-roul', 'wild', 'wildColorRoulette')
+        const zero = card('c-zero', 'blue', 'number', 0)
+        const seven = card('c-seven', 'blue', 'number', 7)
+        expect(canChainCards([wild, red5], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([red5, wild], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([roulette], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([zero, zero], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([red5, zero], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([seven, seven], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([red5, seven], red5, 'red', 0, 'official')).toBe(false)
+    })
+
+    it('rejects a first card that is not playable on the pile', () => {
+        const blue3 = card('c-b3', 'blue', 'number', 3)
+        expect(canChainCards([blue3, blue3], red5, 'red', 0, 'official')).toBe(false)
+    })
+
+    it('rejects an empty chain', () => {
+        expect(canChainCards([], red5, 'red', 0, 'official')).toBe(false)
+    })
+})
+
+describe('canPlayCard stacking color check', () => {
+    const topD2 = card('c-top-d2', 'red', 'draw2')
+
+    it('official: a colored draw4 needs the top color or type to stack', () => {
+        expect(canPlayCard(card('a', 'blue', 'draw4'), topD2, 'red', 2, 'official')).toBe(false)
+        expect(canPlayCard(card('b', 'red', 'draw4'), topD2, 'red', 2, 'official')).toBe(true)
+        expect(canPlayCard(card('c', 'blue', 'draw2'), topD2, 'red', 2, 'official')).toBe(true)
+    })
+
+    it('casual: any draw card stacks regardless of color', () => {
+        expect(canPlayCard(card('d', 'blue', 'draw4'), topD2, 'red', 2, 'casual')).toBe(true)
+    })
+})
+
+describe('playCards', () => {
+    it('chains 3 skips into a single STACKING_SKIP with skipStack 3', () => {
+        const sks = [card('s1', 'red', 'skip'), card('s2', 'blue', 'skip'), card('s3', 'green', 'skip')]
+        const s = makeState({
+            players: [player('p-0', 'You', [...sks, red5]), player('p-1', 'B1'), player('p-2', 'B2')],
+        })
+
+        const res = playCards(s, 'p-0', ['s1', 's2', 's3'], 's3')
+
+        expect(res.ok).toBe(true)
+        expect(s.skipStack).toBe(3)
+        expect(s.turnState).toBe('STACKING_SKIP')
+        expect(s.currentPlayerIndex).toBe(1)
+    })
+
+    it('flips direction and keeps the turn for an odd reverse chain in 2 players', () => {
+        const revs = [card('r1', 'red', 'reverse'), card('r2', 'blue', 'reverse'), card('r3', 'green', 'reverse')]
+        const s = makeState({
+            players: [player('p-0', 'You', [...revs, red5]), player('p-1', 'B1')],
+        })
+
+        const res = playCards(s, 'p-0', ['r1', 'r2', 'r3'], 'r3')
+
+        expect(res.ok).toBe(true)
+        expect(s.direction).toBe(-1)
+        // 2p reverse = double advance: the actor keeps the turn.
+        expect(s.currentPlayerIndex).toBe(0)
+    })
+
+    it('3 reverses in 3 players flip direction and advance to the next player', () => {
+        const revs = [card('r-a', 'red', 'reverse'), card('r-b', 'blue', 'reverse'), card('r-c', 'green', 'reverse')]
+        const s = makeState({
+            players: [player('p-0', 'You', [...revs, red5]), player('p-1', 'B1'), player('p-2', 'B2')],
+        })
+
+        const res = playCards(s, 'p-0', ['r-a', 'r-b', 'r-c'], 'r-c')
+
+        expect(res.ok).toBe(true)
+        expect(s.direction).toBe(-1)
+        // Direction flipped, so "next player" is the one behind index 0.
+        expect(s.currentPlayerIndex).toBe(2)
+    })
+
+    it('sums draw values across a draw2 + draw2 chain', () => {
+        const d2s = [card('d2a', 'red', 'draw2'), card('d2b', 'blue', 'draw2')]
+        const s = makeState({
+            players: [player('p-0', 'You', [...d2s, red5]), player('p-1', 'B1')],
+            deck: [card('deckfill', 'green', 'number', 9)],
+        })
+
+        const res = playCards(s, 'p-0', ['d2a', 'd2b'], 'd2b')
+
+        expect(res.ok).toBe(true)
+        expect(s.drawStack).toBe(4)
+        expect(s.currentPlayerIndex).toBe(1)
+    })
+
+    it('wins when a chain empties the hand', () => {
+        const blue5 = card('c-b5', 'blue', 'number', 5)
+        const green5 = card('c-g5', 'green', 'number', 5)
+        const s = makeState({
+            players: [player('p-0', 'You', [red5, blue5, green5]), player('p-1', 'B1')],
+        })
+
+        const res = playCards(s, 'p-0', [red5.id, 'c-b5', 'c-g5'], 'c-b5')
+
+        expect(res.ok).toBe(true)
+        expect(s.winnerId).toBe('p-0')
+        expect(s.gameState).toBe('GAME_OVER')
+        expect(s.players[0]!.hand).toEqual([])
+    })
+
+    it('applies the UNO penalty when a 2-card chain empties the hand without calling', () => {
+        const blue5 = card('c-b5', 'blue', 'number', 5)
+        const s = makeState({
+            players: [player('p-0', 'You', [red5, blue5]), player('p-1', 'B1')],
+            deck: [card('d-1', 'blue', 'number', 1), card('d-2', 'green', 'number', 2)],
+        })
+
+        const res = playCards(s, 'p-0', [red5.id, 'c-b5'], 'c-b5')
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some(e => e.t === 'UNO_PENALTY')).toBe(true)
+        // 2 -> 0 without a call: the two penalty draws put the hand back at 2.
+        expect(s.players[0]!.hand.length).toBe(2)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.gameState).toBe('PLAYING')
+    })
+})
+
+describe('wildReverseDraw4 self-target in 2 players', () => {
+    it('leaves the player to face their own 4-stack', () => {
+        const s = makeState({
+            players: [player('p-0', 'You', [card('w4', 'wild', 'wildReverseDraw4'), red5]), player('p-1', 'B1')],
+        })
+
+        const res = playCard(s, 'p-0', 'w4')
+
+        expect(res.ok).toBe(true)
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.drawStack).toBe(4)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
+})
+
+describe('roulette initiator rewrite', () => {
+    it('the initiator draws once the next player names the color', () => {
+        const roulette = card('c-roul', 'wild', 'wildColorRoulette')
+        const s = makeState({
+            players: [player('p-0', 'You', [roulette, red5]), player('p-1', 'Bot')],
+            deck: [
+                // deck.pop() draws from the end: two non-blue misses, then the match.
+                card('d-b9', 'blue', 'number', 9),
+                card('d-g2', 'green', 'number', 2),
+                card('d-r4', 'red', 'number', 4),
+            ],
+        })
+
+        const res = playCard(s, 'p-0', 'c-roul')
+
+        expect(res.ok).toBe(true)
+        expect(s.rouletteInitiatorId).toBe('p-0')
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('CHOOSING_ROULETTE_COLOR')
+
+        expect(setRouletteColor(s, 'blue')).toBe(true)
+        expect(s.rouletteTargetColor).toBe('blue')
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.turnState).toBe('ROULETTE_DRAWING')
+
+        const ev: EngineEvent[] = []
+        expect(rouletteDrawStep(s, ev)).toBe('continue')
+        expect(rouletteDrawStep(s, ev)).toBe('continue')
+        expect(rouletteDrawStep(s, ev)).toBe('match')
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.currentColor).toBe('blue')
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-red-5', 'd-r4', 'd-g2', 'd-b9'])
+    })
+})
+
+describe('acceptSkipStack', () => {
+    it('clears the stack, advances past it, then refuses to run again', () => {
+        const s = makeState({
+            players: [
+                player('p-0', 'You'),
+                player('p-1', 'B1'),
+                player('p-2', 'B2'),
+                player('p-3', 'B3'),
+            ],
+            currentPlayerIndex: 0,
+            turnState: 'STACKING_SKIP',
+            skipStack: 3,
+        })
+        const ev: EngineEvent[] = []
+
+        expect(acceptSkipStack(s, ev)).toBe(true)
+        expect(s.skipStack).toBe(0)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        expect(s.currentPlayerIndex).toBe(3)
+        expect(ev.filter(e => e.t === 'TURN_ADVANCED')).toHaveLength(3)
+
+        expect(acceptSkipStack(s, [])).toBe(false)
+    })
+
+    it('rejects calls outside STACKING_SKIP', () => {
+        const s = makeState({ turnState: 'WAITING_FOR_ACTION' })
+
+        expect(acceptSkipStack(s, [])).toBe(false)
+        expect(s.skipStack).toBe(0)
     })
 })

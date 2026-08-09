@@ -28,7 +28,6 @@ export const useGameStore = defineStore('game', () => {
 
         // --- COMPREHENSION_STALLS (human reads the moment) ---
         drawStaggerPenalty: 200,        // per card when human eats a +N stack (was 250 -> 90 too fast, restored drama)
-        drawUntilPlayableRetry: 280,    // between unplayable draws so human reads each card (was 400 -> 150 too fast)
         drawnPlayableAutoPlay: 750,     // pause to read the drawn card before it auto-plays (was 1000 -> 400 too fast)
         rouletteSpin: 520,              // between roulette card reveals — the most dramatic beat (was 800 -> 320 too fast)
         rouletteSafeStall: 1100,        // "Safe!" pause — relief should breathe (was 1500 -> 600 too fast)
@@ -64,6 +63,10 @@ export const useGameStore = defineStore('game', () => {
 
     const winnerId = ref<string | null>(null)
     const swapInitiatorId = ref<string | null>(null)
+    // House rules: skips stacked against the next player (STACKING_SKIP), and
+    // the player who initiated a Color Roulette (they draw until a match).
+    const skipStack = ref(0)
+    const rouletteInitiatorId = ref<string | null>(null)
     const hasCalledUno = ref<Record<string, boolean>>({})
     // A player who hit 1 card without calling UNO — catchable until the window
     // closes. If it's a bot, the human gets a CAUGHT button; if it's the human,
@@ -157,6 +160,8 @@ export const useGameStore = defineStore('game', () => {
         get rouletteTargetColor() { return rouletteTargetColor.value }, set rouletteTargetColor(v) { rouletteTargetColor.value = v },
         get pendingDiscardAllCards() { return pendingDiscardAllCards.value }, set pendingDiscardAllCards(v) { pendingDiscardAllCards.value = v },
         get swapInitiatorId() { return swapInitiatorId.value }, set swapInitiatorId(v) { swapInitiatorId.value = v },
+        get skipStack() { return skipStack.value }, set skipStack(v) { skipStack.value = v },
+        get rouletteInitiatorId() { return rouletteInitiatorId.value }, set rouletteInitiatorId(v) { rouletteInitiatorId.value = v },
         get hasCalledUno() { return hasCalledUno.value }, set hasCalledUno(v) { hasCalledUno.value = v },
         get stackingMode() { return stackingMode.value }, set stackingMode(v) { stackingMode.value = v },
     }
@@ -262,6 +267,8 @@ export const useGameStore = defineStore('game', () => {
         pendingDrawnWildCard.value = null
         pendingDiscardAllCards.value = []
         swapInitiatorId.value = null
+        skipStack.value = 0
+        rouletteInitiatorId.value = null
         gameStartTime.value = Date.now()
 
         // Initialize per-player stats
@@ -488,48 +495,50 @@ export const useGameStore = defineStore('game', () => {
             }
             drawNext()
         } else {
-            // Standard Draw: Draw Until Playable
-            // Creating a loop with delay for visual effect
+            // Standard Draw: house rule — draw EXACTLY ONE card. If it's
+            // playable it MUST be played single (never chained); otherwise
+            // the turn passes. No draw-until-playable loop.
+            const card = drawCardToHand(p)
+            if (!card) { advanceTurn(); return }
+            const ps = playerStats.value[p.id]
+            if (ps) ps.drawsTaken++
 
-            function drawUntilPlayable() {
-                // Dead-end bails must release the turn — otherwise actionInProgress
-                // stays true with no advanceTurn and the whole game soft-locks
-                // (e.g. deck + discard both run dry mid-draw).
-                if (!p || !topCard.value) { advanceTurn(); return }
-                const ps = playerStats.value[p.id]
-                if (ps) ps.drawsTaken++
-                // Draw 1
-                const card = drawCardToHand(p)
-                if (!card) { advanceTurn(); return }
+            // Mercy/elimination bail after the draw: a mercy rule can have
+            // eliminated the player or ended the game mid-draw.
+            if (p?.isEliminated || gameState.value === 'GAME_OVER') {
+                if (gameState.value !== 'GAME_OVER') advanceTurn()
+                return
+            }
 
-                // Check if playable
-                if (canPlayCard(card, topCard.value, currentColor.value, 0, stackingMode.value)) {
-                    // Playable! Rule: "then immediately play it"
-                    setTimeout(() => {
-                        if (card.color === 'wild' && !p.isBot) {
-                            // Human player needs to pick a color - show modal
-                            pendingDrawnWildCard.value = card
-                            turnState.value = 'CHOOSING_DRAWN_WILD_COLOR'
-                            return
-                        }
-                        let colorToPick: CardColor | undefined
-                        if (card.color === 'wild') {
-                            colorToPick = chooseBotColor(p)
-                        }
-                        playerActionPlayCard(card, colorToPick)
-                    }, TIMINGS.drawnPlayableAutoPlay)
-                    return
-                } else {
-                    // Not playable, check mercy rule (handled in drawCardToHand).
-                    if (p.isEliminated) {
-                        advanceTurn()
+            // No discard left to compare against (shouldn't happen mid-game,
+            // but a reshuffle can run the pile dry) — pass the turn.
+            if (!topCard.value) { advanceTurn(); return }
+
+            if (canPlayCard(card, topCard.value, currentColor.value, 0, stackingMode.value)) {
+                // Playable! Rule: "then immediately play it" (single play).
+                setTimeout(() => {
+                    // Re-check after the pause — the human may have seen the
+                    // game end (e.g. a mercy elimination elsewhere).
+                    if (p?.isEliminated || gameState.value === 'GAME_OVER') {
+                        if (gameState.value !== 'GAME_OVER') advanceTurn()
                         return
                     }
-                    // Draw again
-                    setTimeout(drawUntilPlayable, TIMINGS.drawUntilPlayableRetry)
-                }
+                    if (card.color === 'wild' && !p.isBot) {
+                        // Human player needs to pick a color - show modal
+                        pendingDrawnWildCard.value = card
+                        turnState.value = 'CHOOSING_DRAWN_WILD_COLOR'
+                        return
+                    }
+                    let colorToPick: CardColor | undefined
+                    if (card.color === 'wild') {
+                        colorToPick = chooseBotColor(p)
+                    }
+                    playerActionPlayCard(card, colorToPick)
+                }, TIMINGS.drawnPlayableAutoPlay)
+            } else {
+                // Not playable — turn passes.
+                advanceTurn()
             }
-            drawUntilPlayable()
         }
     }
 
@@ -606,6 +615,48 @@ export const useGameStore = defineStore('game', () => {
         playCard(currentPlayer.value.id, card, selectedColor)
     }
 
+    // House rule: play several chainable cards as one action via the engine.
+    // Mirrors playCard — guard, events, stats, lastPlay, and sounds — but the
+    // chain has no flying clone, so the discard slam stays on for CardPile.
+    function playerActionMultiPlay(cards: Card[], topCardId: string, selectedColor?: CardColor) {
+        if (!currentPlayer.value) return
+        actionInProgress.value = true
+        const res = engine.playCards(
+            engineState, currentPlayer.value.id, cards.map(c => c.id), topCardId,
+            { selectedColor, rng: hostRng },
+        )
+        if (!res.ok) return
+
+        applyEvents(res.events)
+
+        // Track chain stats (sum over the whole chain).
+        const s = playerStats.value[currentPlayer.value.id]
+        if (s) {
+            s.cardsPlayedTotal += cards.length
+            s.wildCardsPlayed += cards.filter(c => c.color === 'wild').length
+            s.drawCardsPlayed += cards.filter(c => getDrawValue(c) > 0).length
+            s.skipsDealt += cards.filter(c => c.type === 'skip').length
+        }
+
+        // Multi has no flying clone — CardPile's slam is the only visual.
+        suppressDiscardSlam.value = false
+        const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
+        playCounter++
+        lastPlay.value = { playerId: currentPlayer.value.id, card: top, n: playCounter }
+        soundEffects.playCardLand()
+    }
+
+    // House rule: the player facing a skip stack ends it by accepting — the
+    // engine advances the turn skipStack times (TURN_ADVANCED events release
+    // the action guard exactly like a normal play).
+    function acceptSkipStackStore(): void {
+        if (turnState.value !== 'STACKING_SKIP') return
+        actionInProgress.value = true
+        const ev: EngineEvent[] = []
+        engine.acceptSkipStack(engineState, ev)
+        applyEvents(ev)
+    }
+
     // --- Bot AI Logic ---
 
     function executeBotTurn() {
@@ -615,6 +666,19 @@ export const useGameStore = defineStore('game', () => {
         // Handle special states for Bot
         if (turnState.value === 'ROULETTE_DRAWING') {
             executeRouletteDraw()
+            return
+        }
+
+        // House rule — skip stack: the bot faces N stacked skips. Counter
+        // with one skip if it can; otherwise accept the stack.
+        if (turnState.value === 'STACKING_SKIP') {
+            const top = topCard.value
+            if (!top) return
+            const playableSkips = bot.hand.filter(c =>
+                c.type === 'skip' && canPlayCard(c, top, currentColor.value, 0, stackingMode.value)
+            )
+            if (playableSkips.length > 0) playerActionPlayCard(playableSkips[0]!)
+            else acceptSkipStackStore()
             return
         }
 
@@ -778,6 +842,8 @@ export const useGameStore = defineStore('game', () => {
         drawStack,
         currentColor,
         winnerId,
+        skipStack,
+        rouletteInitiatorId,
         currentPlayer,
         topCard,
         rouletteTargetColor,
@@ -803,6 +869,8 @@ export const useGameStore = defineStore('game', () => {
         swapHands,
         skipSwap,
         playerActionPlayCard,
+        playerActionMultiPlay,
+        acceptSkipStack: acceptSkipStackStore,
         executeRouletteDraw,
         setRouletteColor,
         playDrawnWildCard,

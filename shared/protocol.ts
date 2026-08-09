@@ -12,7 +12,9 @@ export interface PresencePlayer {
 
 export type IntentAction =
     | { kind: 'PLAY_CARD'; cardId: string; chosenColor?: CardColor }
+    | { kind: 'MULTI_PLAY_CARD'; cardIds: string[]; topCardId: string; chosenColor?: CardColor }
     | { kind: 'DRAW' }
+    | { kind: 'ACCEPT_SKIP_STACK' }
     | { kind: 'PICK_DISCARD_ALL_TOP'; cardId: string }
     | { kind: 'CHOOSE_DRAWN_WILD_COLOR'; color: CardColor }
     | { kind: 'SET_ROULETTE_COLOR'; color: CardColor }
@@ -36,6 +38,8 @@ export type ClientMsg =
 export type GameEvent =
     | { t: 'STARTED' }
     | { t: 'CARD_PLAYED'; by: string; card: Card; chosenColor?: CardColor }
+    | { t: 'MULTI_CARD_PLAYED'; by: string; cards: Card[]; topCardId: string; chosenColor?: CardColor }
+    | { t: 'SKIP_STACK_ACCEPTED'; by: string; skippedBy: number }
     | { t: 'YOU_DREW'; cards: Card[] }
     | { t: 'PLAYER_DREW'; playerId: string; count: number }
     | { t: 'RESHUFFLED' }
@@ -72,6 +76,8 @@ export interface PersonalView {
     turnState: TurnState
     direction: 1 | -1
     drawStack: number
+    /** Skips stacked against the current player (0 outside STACKING_SKIP). */
+    skipStack: number
     currentColor: CardColor
     discardTop: Card | null
     deckCount: number

@@ -38,6 +38,7 @@ export type TurnState =
     | 'CHOOSING_COLOR'
     | 'CHOOSING_PLAYER_TO_SWAP'
     | 'STACKING_RESPONSE'
+    | 'STACKING_SKIP'
     | 'ROULETTE_DRAWING'
     | 'CHOOSING_ROULETTE_COLOR'
     | 'CHOOSING_DRAWN_WILD_COLOR'
@@ -65,6 +66,10 @@ export interface EngineState {
     gameState: GameState
     winnerId: string | null
     rouletteTargetColor: CardColor | null
+    /** Player who played the Color Roulette card — the one who draws until a match. */
+    rouletteInitiatorId: string | null
+    /** Skips stacked against the next player while in STACKING_SKIP. */
+    skipStack: number
     pendingDiscardAllCards: Card[]
     swapInitiatorId: string | null
     hasCalledUno: Record<string, boolean>

@@ -21,13 +21,19 @@ export function canPlayCard(
     drawStack: number,
     stackingMode: StackingMode = DEFAULT_STACKING_MODE
 ): boolean {
-    // 1. Stacking Logic - varies by stacking mode
+    // Stacking Logic - varies by stacking mode
     if (drawStack > 0) {
         const drawVal = getDrawValue(card)
         if (drawVal <= 0) return false
 
         if (stackingMode === 'casual') {
             return true
+        }
+
+        // Colored draw cards must also match the top card's color or type when
+        // stacking (red draw4 can't stack on red draw2; blue draw2 can, via type).
+        if (card.color !== 'wild') {
+            if (card.color !== currentColor && card.type !== topCard.type) return false
         }
 
         if (stackingMode === 'house') {
@@ -69,6 +75,69 @@ export function getDrawValue(card: Card): number {
         case 'draw10': return 10
         default: return 0
     }
+}
+
+// Chain category of a card: which house-rule multi-play family it belongs to.
+// Returns null when the card is unchainable (plain wilds, roulette, 0 and 7).
+type ChainCategory = 'number' | 'function' | 'draw'
+
+function chainCategory(card: Card): ChainCategory | null {
+    if (card.type === 'number') {
+        if (card.value !== 0 && card.value !== 7) return 'number'
+        return null
+    }
+    if (card.type === 'skip' || card.type === 'reverse' || card.type === 'skipEveryone' || card.type === 'discardAll') {
+        return 'function'
+    }
+    if (getDrawValue(card) > 0) return 'draw'
+    return null
+}
+
+/**
+ * Whether a card belongs to the same chain family as the chain's first card.
+ *
+ * - number chain: same value (colors may differ)
+ * - function chain: same type (colors may differ)
+ * - draw chain: same draw value AND same wild/non-wild category; any colors
+ *   within that category (red draw2 + blue draw2 is valid; draw4 + wildReverseDraw4
+ *   is not — different wild-ness; draw2 + draw6 is not — different values).
+ */
+function matchesChainCard(card: Card, first: Card, category: ChainCategory): boolean {
+    switch (category) {
+        case 'number':
+            return card.type === 'number' && card.value === first.value
+        case 'function':
+            return card.type === first.type
+        case 'draw':
+            return getDrawValue(card) === getDrawValue(first)
+                && (card.color === 'wild') === (first.color === 'wild')
+    }
+}
+
+/**
+ * House rule: can these cards be played together as one chain?
+ *
+ * The first card must be playable on the current discard pile like any normal
+ * play (`canPlayCard`, stack included). Every card in the chain must then share
+ * the first card's family: same number value, same function type, or same draw
+ * value + same wild/non-wild category. Chaining is never sequential — the
+ * discard match checks only the first card against the pile.
+ */
+export function canChainCards(
+    cards: Card[],
+    topCard: Card,
+    currentColor: CardColor,
+    drawStack: number,
+    stackingMode: StackingMode = DEFAULT_STACKING_MODE
+): boolean {
+    if (cards.length === 0) return false
+    const first = cards[0]
+    if (!first) return false
+    if (!canPlayCard(first, topCard, currentColor, drawStack, stackingMode)) return false
+
+    const category = chainCategory(first)
+    if (category === null) return false
+    return cards.every(c => matchesChainCard(c, first, category))
 }
 
 export function getNextPlayerIndex(

@@ -87,8 +87,10 @@
         :cards="myPlayer.hand"
         :is-my-turn="isMyTurn"
         :can-play="canPlayFromHand"
+        :chain-siblings="chainSiblingsForHand"
         :disabled="showColorPicker"
         @play="handlePlayFromHand"
+        @multi-play="handleMultiPlayFromHand"
       />
     </div>
 
@@ -105,6 +107,16 @@
           @click="store.catchNoUno(caughtTarget.id)"
         >
           CAUGHT! {{ caughtTarget.name }} forgot UNO
+        </button>
+      </Transition>
+      <!-- House rule: facing a skip stack — take the skips and pass the turn. -->
+      <Transition name="catch-pop">
+        <button
+          v-if="store.turnState === 'STACKING_SKIP' && isMyTurn"
+          class="catch-btn"
+          @click="store.acceptSkipStack()"
+        >
+          ACCEPT {{ store.skipStack }} SKIP(S)
         </button>
       </Transition>
     </PlayerConsoleBar>
@@ -186,7 +198,7 @@ import { playDealerIntro } from '../../composables/useDealerIntro'
 import { useRetentionStore } from '../../stores/retentionStore'
 import { useGameStore } from '../../stores/gameStore'
 import { useAuthStore } from '../../stores/authStore'
-import { canPlayCard } from '../../utils/gameRules'
+import { canPlayCard, canChainCards } from '../../utils/gameRules'
 import { countByColor } from '../../utils/gameHelpers'
 import type { Card as CardType, CardColor } from '../../types/card'
 import { soundEffects } from '../../composables/useSoundEffects'
@@ -223,14 +235,35 @@ const myPlayerId = 'p-0'
 // HandFan stays store-agnostic. HandFan flings + emits 'play'; we own the store.
 const showColorPicker = ref(false)
 const pendingWildCard = ref<CardType | null>(null)
+// House-rule chaining: cards + top-card id stashed while the human picks the
+// wild color for the chain's top card (mirrors pendingWildCard).
+const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string } | null>(null)
 
 // Predicate handed to HandFan — mirrors the old in-hand canPlay, store-driven.
+// STACKING_SKIP lets the human counter with skip cards only.
 function canPlayFromHand(card: CardType): boolean {
   if (!isMyTurn.value) return false
-  if (store.turnState !== 'WAITING_FOR_ACTION') return false
   if (store.actionInProgress) return false
+  if (store.turnState !== 'WAITING_FOR_ACTION' && store.turnState !== 'STACKING_SKIP') return false
+  if (store.turnState === 'STACKING_SKIP' && card.type !== 'skip') return false
   if (!store.topCard) return false
   return canPlayCard(card, store.topCard, store.currentColor, store.drawStack, store.stackingMode)
+}
+
+// House-rule chaining: the other cards in the human's hand that share the
+// tapped card's chain family (same value / function / draw family).
+function chainSiblingsForHand(card: CardType): CardType[] {
+  if (!isMyTurn.value) return []
+  if (store.turnState !== 'WAITING_FOR_ACTION' && store.turnState !== 'STACKING_SKIP') return []
+  if (store.turnState === 'STACKING_SKIP' && card.type !== 'skip') return []
+  if (store.actionInProgress) return []
+  if (showColorPicker.value) return []
+  if (!store.topCard) return []
+  const hand = myPlayer.value?.hand ?? []
+  return hand.filter(other =>
+    other.id !== card.id &&
+    canChainCards([card, other], store.topCard!, store.currentColor, store.drawStack, store.stackingMode)
+  )
 }
 
 function handlePlayFromHand(card: CardType) {
@@ -244,8 +277,26 @@ function handlePlayFromHand(card: CardType) {
   store.playerActionPlayCard(card)
 }
 
+function handleMultiPlayFromHand(cards: CardType[], topCardId: string) {
+  // The chain's TOP card determines the color (mirror handlePlayFromHand).
+  const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
+  if (top.color === 'wild' && top.type !== 'wildColorRoulette') {
+    pendingMultiPlay.value = { cards, topCardId }
+    showColorPicker.value = true
+    return
+  }
+  // Multi has no flying clone — CardPile's slam is the only visual.
+  store.suppressDiscardSlam = false
+  store.playerActionMultiPlay(cards, topCardId)
+}
+
 function handleWildColorSelect(color: CardColor) {
   showColorPicker.value = false
+  if (pendingMultiPlay.value) {
+    store.playerActionMultiPlay(pendingMultiPlay.value.cards, pendingMultiPlay.value.topCardId, color)
+    pendingMultiPlay.value = null
+    return
+  }
   if (pendingWildCard.value) {
     store.suppressDiscardSlam = true
     store.playerActionPlayCard(pendingWildCard.value, color)
@@ -260,6 +311,7 @@ watch(() => [store.turnState, store.currentPlayerIndex, store.gameState], () => 
   if (showColorPicker.value && (!isMyTurn.value || store.gameState === 'GAME_OVER')) {
     showColorPicker.value = false
     pendingWildCard.value = null
+    pendingMultiPlay.value = null
   }
 })
 
@@ -469,6 +521,11 @@ watch(
 )
 
 const gameMessage = computed(() => {
+  if (store.turnState === 'STACKING_SKIP') {
+    return isMyTurn.value
+      ? `SKIP STACK +${store.skipStack} — PLAY A SKIP OR ACCEPT`
+      : `NEXT PLAYER FACES +${store.skipStack} SKIPS`
+  }
   if (store.turnState === 'CHOOSING_PLAYER_TO_SWAP') return isMyTurn.value ? "SELECT PLAYER TO SWAP HANDS" : "BOT IS CHOOSING SWAP TARGET..."
   if (store.turnState === 'CHOOSING_ROULETTE_COLOR') return isMyTurn.value ? "INCOMING ROULETTE! CHOOSE YOUR FATE" : "ROULETTE INITIATED: WAITING FOR VICTIM..."
   if (store.turnState === 'ROULETTE_DRAWING') {

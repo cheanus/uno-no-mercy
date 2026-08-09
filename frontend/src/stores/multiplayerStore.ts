@@ -171,6 +171,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     })
     const pendingDrawnWildCard = computed(() => view.value?.pendingDrawnWildCard ?? null)
     const pendingDiscardAllCards = computed(() => view.value?.pendingDiscardAllCards ?? [])
+    // House rule: skips stacked against the current player (0 outside STACKING_SKIP).
+    const skipStack = computed(() => view.value?.skipStack ?? 0)
 
     // --- Wire handling ---
 
@@ -263,6 +265,22 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                             if (getDrawValue(ev.card) > 0) mpStats.value.drawCardsPlayed++
                             if (ev.card.type === 'skip' || ev.card.type === 'skipEveryone') mpStats.value.skipsDealt++
                         }
+                        break
+                    case 'MULTI_CARD_PLAYED':
+                        if (ev.by !== myUserId.value) {
+                            // The top card of the chain lands on the pile — that's
+                            // what the seat-to-pile throw animates.
+                            const top = ev.cards.find(c => c.id === ev.topCardId) ?? ev.cards[ev.cards.length - 1]!
+                            lastRemotePlay.value = { userId: ev.by, card: top, n: ++playN }
+                        } else {
+                            mpStats.value.cardsPlayedTotal += ev.cards.length
+                            mpStats.value.wildCardsPlayed += ev.cards.filter(c => c.color === 'wild').length
+                            mpStats.value.drawCardsPlayed += ev.cards.filter(c => getDrawValue(c) > 0).length
+                            mpStats.value.skipsDealt += ev.cards.filter(c => c.type === 'skip' || c.type === 'skipEveryone').length
+                        }
+                        break
+                    case 'SKIP_STACK_ACCEPTED':
+                        shout(`${playerName(ev.by)} took ${ev.skippedBy} skip(s)`)
                         break
                     case 'YOU_DREW':
                         mpStats.value.drawsTaken++
@@ -665,6 +683,29 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         sendIntent({ kind: 'DRAW' })
     }
 
+    // House rule: play several chainable cards as one action. Optimistic echo
+    // mirrors playCard — every chain card leaves the hand, the top card lands
+    // on the pile and (for non-wild tops) drives the current color.
+    async function multiPlayCardAll(cards: Card[], topCardId: string, selectedColor?: CardColor) {
+        if (!isMyTurn.value || actionInProgress.value) return
+        actionInProgress.value = true
+        suppressDiscardSlam.value = true
+        sendIntent({ kind: 'MULTI_PLAY_CARD', cardIds: cards.map(c => c.id), topCardId, chosenColor: selectedColor }, {
+            optimistic: (v) => {
+                if (v.you) v.you.hand = v.you.hand.filter(c => !cards.some(sx => sx.id === c.id))
+                const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
+                v.discardTop = top
+                if (top.color !== 'wild') v.currentColor = top.color
+            },
+        })
+    }
+
+    // House rule: stop the skip-stack chain — the server holds the skipStack
+    // count and advances the turn skipStack times.
+    async function acceptSkipStack(): Promise<void> {
+        sendIntent({ kind: 'ACCEPT_SKIP_STACK' })
+    }
+
     async function swapHands(targetUserId: string) {
         mpStats.value.swapsMade++
         sendIntent({ kind: 'SWAP_HANDS', targetUserId })
@@ -718,6 +759,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         suppressDiscardSlam,
         pendingDrawnWildCard,
         pendingDiscardAllCards,
+        skipStack,
         presentUserIds,
         presence,
         disconnectedUserIds,
@@ -732,6 +774,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         restoreActiveGame,
         startGame,
         playCard,
+        multiPlayCardAll,
+        acceptSkipStack,
         drawCard,
         swapHands,
         skipSwap,

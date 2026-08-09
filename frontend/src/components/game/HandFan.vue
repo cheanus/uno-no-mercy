@@ -74,6 +74,63 @@
         </div>
       </div>
     </Transition>
+
+    <!-- Chain picker — house-rule multi-play. Tapping a card with chainable
+         siblings opens this fixed dialog instead of playing it. The base card
+         is always in the chain; toggling siblings adds/removes them and the
+         LAST selected card is the top (drives color + cumulative effects). -->
+    <Transition name="chain-pop">
+      <div
+        v-if="chainBase"
+        class="chain-picker"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Chain play"
+        @pointerdown.self="closeChainPicker"
+      >
+        <div class="chain-dialog">
+          <header class="chain-header">
+            <h3 class="chain-title">CHAIN PLAY</h3>
+            <button class="chain-close" type="button" aria-label="Close" @click="closeChainPicker">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+            </button>
+          </header>
+          <div class="chain-grid">
+            <div class="chain-card-slot" :class="{ 'is-top': chainTopId === chainBase.id }">
+              <Card :card="chainBase" :size="chainCardSize" :is-selected="true" />
+              <span v-if="chainTopId === chainBase.id" class="chain-top-badge" aria-hidden="true">TOP</span>
+            </div>
+            <div
+              v-for="sib in chainSiblingsList"
+              :key="sib.id"
+              class="chain-card-slot"
+              :class="{ 'is-top': chainTopId === sib.id }"
+              role="button"
+              tabindex="0"
+              :aria-pressed="chainSelectedIds.has(sib.id)"
+              :aria-label="cardLabel(sib) + (chainSelectedIds.has(sib.id) ? ', selected' : '') + (chainTopId === sib.id ? ', top of chain' : '')"
+              @click="toggleChainCard(sib)"
+              @keydown.enter.prevent="toggleChainCard(sib)"
+              @keydown.space.prevent="toggleChainCard(sib)"
+            >
+              <Card :card="sib" :size="chainCardSize" :is-selected="chainSelectedIds.has(sib.id)" />
+              <span v-if="chainTopId === sib.id" class="chain-top-badge" aria-hidden="true">TOP</span>
+            </div>
+          </div>
+          <footer class="chain-footer">
+            <button type="button" class="chain-btn chain-btn-secondary" @click="playOneCard">PLAY 1</button>
+            <button
+              type="button"
+              class="chain-btn chain-btn-primary"
+              :disabled="chainSelectedCount === 0"
+              @click="playManyCards"
+            >
+              PLAY {{ chainSelectedCount + 1 }}
+            </button>
+          </footer>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -94,16 +151,24 @@ import { burstImpactParticles } from '../../composables/useGameFeel'
 // layout, the flying-clone play animation, and the throw sound only — the
 // parent owns the store update (via @play) and the land/special sounds, so a
 // card's sounds fire exactly once from each path's central mechanism.
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   cards: CardType[]
   isMyTurn: boolean
   canPlay: (card: CardType) => boolean
   disabled?: boolean
+  /** House-rule chaining: cards in the hand that can legally chain with the
+      given card, for the chain picker. Empty array (default) = no chaining. */
+  chainSiblings?: (card: CardType) => CardType[]
+}>(), {
+  chainSiblings: () => () => [],
+})
+
+const emit = defineEmits<{
+  (e: 'play', card: CardType): void
+  (e: 'multiPlay', cards: CardType[], topCardId: string): void
 }>()
 
-const emit = defineEmits<{ (e: 'play', card: CardType): void }>()
-
-const { screenWidth, screenHeight, isCoarsePointer } = useScreenSize()
+const { screenWidth, screenHeight, isCoarsePointer, isMobile, isTablet } = useScreenSize()
 const motion = useMotion()
 const motionReduced = computed(() => motion.reduced)
 const hoverIndex = ref(-1)
@@ -212,6 +277,9 @@ function moveFocus(delta: number) {
 }
 
 function onKeydown(e: KeyboardEvent, card: CardType, _index: number) {
+  // While the chain picker is open the hand is inert — Escape is handled at
+  // the document level by the picker itself.
+  if (chainBase.value) return
   if (e.key === 'ArrowRight') { e.preventDefault(); keyboardNav.value = true; moveFocus(1) }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); keyboardNav.value = true; moveFocus(-1) }
   else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleCardClick(card) }
@@ -237,8 +305,17 @@ function cardLabel(card: CardType): string {
 }
 
 function handleCardClick(card: CardType) {
+  // The chain picker owns the screen while open — hand taps/keyboard are inert.
+  if (chainBase.value) return
   if (props.disabled) return
   if (!props.isMyTurn || !props.canPlay(card)) return
+  // House-rule chaining: a card with chainable siblings opens the picker
+  // instead of playing. Plain taps keep the existing single-play path.
+  const siblings = props.chainSiblings(card)
+  if (siblings.length > 0) {
+    openChainPicker(card, siblings)
+    return
+  }
   executePlay(card)
 }
 
@@ -246,6 +323,7 @@ function handleCardClick(card: CardType) {
 // path); the synthetic click that follows a tap is ignored so a card never
 // plays twice. Fine pointers keep click-to-play.
 function onCardClick(card: CardType) {
+  if (chainBase.value) return
   if (peekEnabled.value) return
   handleCardClick(card)
 }
@@ -254,6 +332,76 @@ function onCardPointerDown(e: PointerEvent, index: number) {
   keyboardNav.value = false
   peek.onPointerDown(e, index)
 }
+
+// ── House-rule chain picker ────────────────────────────────────────────────
+// Opens instead of a single play when the tapped card has chainable siblings.
+// The base card is always in the chain; toggling siblings extends it and the
+// LAST selected card becomes the top (drives color + cumulative effects).
+const chainBase = ref<CardType | null>(null)
+const chainSiblingsList = ref<CardType[]>([])
+const selectedChainCards = ref<CardType[]>([])
+const chainSelectedIds = computed(() => new Set(selectedChainCards.value.map(c => c.id)))
+const chainSelectedCount = computed(() => selectedChainCards.value.length)
+const chainTopId = computed(() => {
+  if (selectedChainCards.value.length > 0) return selectedChainCards.value[selectedChainCards.value.length - 1]!.id
+  return chainBase.value?.id ?? null
+})
+// Mirror DiscardAllPickerModal: screen-size-aware card size in the picker.
+const chainCardSize = computed(() => {
+  if (isMobile.value) return { width: 76, height: 106 }
+  if (isTablet.value) return { width: 96, height: 134 }
+  return { width: 112, height: 156 }
+})
+
+function openChainPicker(card: CardType, siblings: CardType[]) {
+  chainBase.value = card
+  chainSiblingsList.value = siblings
+  selectedChainCards.value = []
+}
+
+function closeChainPicker() {
+  chainBase.value = null
+  chainSiblingsList.value = []
+  selectedChainCards.value = []
+}
+
+function toggleChainCard(card: CardType) {
+  const idx = selectedChainCards.value.findIndex(c => c.id === card.id)
+  if (idx >= 0) {
+    selectedChainCards.value = selectedChainCards.value.filter(c => c.id !== card.id)
+  } else {
+    selectedChainCards.value = [...selectedChainCards.value, card]
+  }
+}
+
+// PLAY 1: the base card alone — close first so the fan unmutes, then run the
+// existing single-play path (throw clone + 'play' emit).
+function playOneCard() {
+  if (!chainBase.value) return
+  const base = chainBase.value
+  closeChainPicker()
+  executePlay(base)
+}
+
+// PLAY N: [base, ...selected siblings] as one chain; the last selected card
+// is the top (the parent resolves its color + plays the chain).
+function playManyCards() {
+  if (!chainBase.value || chainSelectedCount.value === 0) return
+  const cards = [chainBase.value, ...selectedChainCards.value]
+  const topCardId = cards[cards.length - 1]!.id
+  closeChainPicker()
+  emit('multiPlay', cards, topCardId)
+}
+
+// Escape-to-close, scoped to the picker's lifetime (document noise-free).
+function onChainEscape(e: KeyboardEvent) {
+  if (e.key === 'Escape') closeChainPicker()
+}
+watch(chainBase, (open) => {
+  if (open) document.addEventListener('keydown', onChainEscape)
+  else document.removeEventListener('keydown', onChainEscape)
+})
+onUnmounted(() => document.removeEventListener('keydown', onChainEscape))
 
 // ── Long-press peek ────────────────────────────────────────────────────────
 const peekPreviewEl = ref<HTMLElement | null>(null)
@@ -667,6 +815,171 @@ function triggerPileFlash(color: string) {
 @media (max-width: 480px) {
   .hand-fan {
     padding: 20px 5px 5px;
+  }
+}
+
+/* ── House-rule chain picker ────────────────────────────────────────────── */
+.chain-picker {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  background: rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-4);
+}
+
+.chain-dialog {
+  background: linear-gradient(180deg, #18191b 0%, #0a0a0b 100%);
+  border: 1px solid rgba(0, 243, 255, 0.3);
+  border-radius: var(--radius-md);
+  padding: var(--spacing-6);
+  max-width: min(680px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  box-shadow: 0 0 50px rgba(0, 243, 255, 0.12);
+}
+
+.chain-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.chain-title {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  color: var(--color-neon-blue);
+  letter-spacing: 0.15em;
+  margin: 0;
+}
+
+.chain-close {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--duration-snap) var(--ease-snap), color var(--duration-snap) var(--ease-snap);
+}
+.chain-close:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.chain-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-2) 0;
+}
+
+.chain-card-slot {
+  position: relative;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  transition: transform var(--duration-snap) var(--ease-snap), filter var(--duration-snap) var(--ease-snap);
+}
+.chain-card-slot:hover {
+  transform: translateY(-6px);
+  filter: brightness(1.12);
+}
+.chain-card-slot.is-top :deep(.card-wrapper.selected) {
+  box-shadow: 0 0 24px rgba(0, 243, 255, 0.4);
+}
+
+.chain-top-badge {
+  position: absolute;
+  top: -10px;
+  right: -6px;
+  z-index: 2;
+  font-family: var(--font-display, 'Black Ops One'), sans-serif;
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: #04121a;
+  background: var(--color-neon-blue, #2ad4ff);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  padding: 2px 8px;
+  box-shadow: 0 0 12px rgba(0, 243, 255, 0.6);
+}
+
+.chain-footer {
+  display: flex;
+  justify-content: center;
+  gap: var(--spacing-3);
+  padding-top: var(--spacing-2);
+}
+
+.chain-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 0.6rem 1.6rem;
+  font-family: var(--font-display, 'Black Ops One'), sans-serif;
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  min-height: 44px;
+  transition: transform 0.15s, filter 0.15s, opacity 0.15s;
+}
+.chain-btn:hover:not(:disabled) {
+  transform: scale(1.05);
+  filter: brightness(1.12);
+}
+.chain-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chain-btn-secondary {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.chain-btn-primary {
+  background: var(--color-neon-blue, #2ad4ff);
+  color: #04121a;
+  box-shadow: 0 0 18px rgba(0, 243, 255, 0.4);
+}
+
+.chain-pop-enter-active,
+.chain-pop-leave-active {
+  transition: opacity 0.18s, transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+.chain-pop-enter-from,
+.chain-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.92);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chain-pop-enter-active,
+  .chain-pop-leave-active {
+    transition: none;
+  }
+  .chain-pop-enter-from,
+  .chain-pop-leave-to {
+    transform: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .chain-dialog {
+    padding: var(--spacing-4);
+  }
+  .chain-title {
+    font-size: var(--text-base);
   }
 }
 </style>

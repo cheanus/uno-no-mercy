@@ -50,6 +50,16 @@ export function updateStats(game: GameRecord, events: GameEvent[]): void {
                 if (ev.card.type === 'skip' || ev.card.type === 'skipEveryone') s.skipsDealt++
                 break
             }
+            case 'MULTI_CARD_PLAYED': {
+                const s = statsFor(game, ev.by)
+                s.cardsPlayedTotal += ev.cards.length
+                for (const c of ev.cards) {
+                    if (c.color === 'wild') s.wildCardsPlayed++
+                    if (engine.getDrawValue(c) > 0) s.drawCardsPlayed++
+                    if (c.type === 'skip' || c.type === 'skipEveryone') s.skipsDealt++
+                }
+                break
+            }
             case 'YOU_DREW': {
                 const owner = (ev as GameEvent & { _owner?: string })._owner
                 if (owner) statsFor(game, owner).drawsTaken += ev.cards.length
@@ -97,6 +107,8 @@ export function startGame(players: SeatedPlayer[], stackingMode: StackingMode): 
         gameState: 'PLAYING',
         winnerId: null,
         rouletteTargetColor: null,
+        rouletteInitiatorId: null,
+        skipStack: 0,
         pendingDiscardAllCards: [],
         swapInitiatorId: null,
         hasCalledUno: {},
@@ -144,9 +156,12 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
 
     switch (action.kind) {
         case 'PLAY_CARD': {
-            if (s.turnState !== 'WAITING_FOR_ACTION') return invalid
+            if (s.turnState !== 'WAITING_FOR_ACTION' && s.turnState !== 'STACKING_SKIP') return invalid
             const card = engine.currentPlayer(s)?.hand.find(c => c.id === action.cardId)
             if (!card) return invalid
+            // In a skip stack the only cards that can answer are skips (single
+            // or chained) — anything else must go through ACCEPT_SKIP_STACK.
+            if (s.turnState === 'STACKING_SKIP' && card.type !== 'skip') return invalid
             const res = engine.playCard(s, userId, action.cardId, { selectedColor: action.chosenColor })
             if (!res.ok) return invalid
             return {
@@ -156,6 +171,38 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
                     ...translateEngineEvents(res.events),
                 ],
             }
+        }
+
+        case 'MULTI_PLAY_CARD': {
+            if (s.turnState !== 'WAITING_FOR_ACTION' && s.turnState !== 'STACKING_SKIP') return invalid
+            const current = engine.currentPlayer(s)
+            if (!current) return invalid
+            const cards = action.cardIds
+                .map(id => current.hand.find(c => c.id === id))
+                .filter((c): c is Card => !!c)
+            if (cards.length !== action.cardIds.length) return invalid
+            // Countering a skip stack requires every card in the chain to be a
+            // skip; playCards' canChainCards already enforces homogeneity.
+            if (s.turnState === 'STACKING_SKIP' && cards[0]?.type !== 'skip') return invalid
+            const res = engine.playCards(s, userId, action.cardIds, action.topCardId, { selectedColor: action.chosenColor })
+            if (!res.ok) return invalid
+            return {
+                ok: true,
+                events: [
+                    { t: 'MULTI_CARD_PLAYED', by: userId, cards, topCardId: action.topCardId, chosenColor: action.chosenColor },
+                    ...translateEngineEvents(res.events),
+                ],
+            }
+        }
+
+        case 'ACCEPT_SKIP_STACK': {
+            if (s.turnState !== 'STACKING_SKIP') return invalid
+            const ev: EngineEvent[] = []
+            const n = s.skipStack
+            if (!engine.acceptSkipStack(s, ev)) return invalid
+            const events = translateEngineEvents(ev)
+            events.push({ t: 'SKIP_STACK_ACCEPTED', by: userId, skippedBy: n })
+            return { ok: true, events }
         }
 
         case 'DRAW': {
@@ -192,14 +239,15 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
         case 'SET_ROULETTE_COLOR': {
             if (!engine.setRouletteColor(s, action.color)) return invalid
             // Resolve the whole spin synchronously; clients pace the reveal
-            // from the per-draw events.
+            // from the per-draw events. The chooser (next player) already named
+            // the color; the draw-er is the roulette INITIATOR.
             const ev: EngineEvent[] = []
             let outcome = engine.rouletteDrawStep(s, ev)
             while (outcome === 'continue') outcome = engine.rouletteDrawStep(s, ev)
-            // The match stays in the victim's hand (last card drawn) — the
+            // The match stays in the initiator's hand (last card drawn) — the
             // discard top is still the roulette card itself.
-            const victim = s.players[s.currentPlayerIndex]
-            const matchCard = outcome === 'match' ? victim?.hand[victim.hand.length - 1] : undefined
+            const victim = s.players.find(p => p.id === s.rouletteInitiatorId)
+            const matchCard = outcome === 'match' && victim ? victim.hand[victim.hand.length - 1] : undefined
             if (outcome === 'match' || outcome === 'eliminated') {
                 engine.finishRouletteTurn(s, ev)
             }
@@ -237,8 +285,9 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
 /**
  * DRAW resolves server-side exactly like single-player:
  *  - facing a stack: draw it all (mercy may fire mid-stack), then pass the turn
- *  - otherwise: draw until playable; a playable non-wild auto-plays, a playable
- *    wild parks in CHOOSING_DRAWN_WILD_COLOR for the owner's color choice
+ *  - otherwise: draw ONE card; a playable non-wild auto-plays, a playable
+ *    wild parks in CHOOSING_DRAWN_WILD_COLOR for the owner's color choice, and
+ *    a non-playable draw passes the turn
  */
 function resolveDraw(game: GameRecord, userId: string): IntentResult {
     const s = game.engine
@@ -260,29 +309,34 @@ function resolveDraw(game: GameRecord, userId: string): IntentResult {
         return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
     }
 
-    // Draw until playable.
-    for (let sanity = 0; sanity < 300; sanity++) {
-        const top = engine.topCard(s)
-        if (!top) { engine.advanceTurn(s, ev); break }
-        const card = engine.drawCardToHand(s, userId, ev)
-        if (!card) { engine.advanceTurn(s, ev); break }
-        if (player.isEliminated || s.gameState === 'GAME_OVER') break
-        if (engine.canPlayCard(card, top, s.currentColor, 0, s.stackingMode)) {
-            if (card.color === 'wild') {
-                game.pendingDrawnWildCardId = card.id
-                s.turnState = 'CHOOSING_DRAWN_WILD_COLOR'
-                break
-            }
+    // Draw ONE card (house rule — no draw-until-playable). If it happens to be
+    // playable on the current pile it MUST be played immediately, as a single
+    // card — never chained with the hand. A playable wild parks in
+    // CHOOSING_DRAWN_WILD_COLOR for the owner's color choice; otherwise the
+    // turn passes.
+    const top = engine.topCard(s)
+    if (!top) { engine.advanceTurn(s, ev); return { ok: true, events: [...events, ...translateEngineEvents(ev)] } }
+    const card = engine.drawCardToHand(s, userId, ev)
+    if (!card) { engine.advanceTurn(s, ev); return { ok: true, events: [...events, ...translateEngineEvents(ev)] } }
+    if (player.isEliminated || s.gameState === 'GAME_OVER') {
+        return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
+    }
+    if (engine.canPlayCard(card, top, s.currentColor, 0, s.stackingMode)) {
+        if (card.color === 'wild') {
+            game.pendingDrawnWildCardId = card.id
+            s.turnState = 'CHOOSING_DRAWN_WILD_COLOR'
+            return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
+        }
+        const res = engine.playCard(s, userId, card.id, {})
+        if (res.ok) {
             events.push(...translateEngineEvents(ev))
             ev.length = 0
-            const res = engine.playCard(s, userId, card.id, {})
-            if (res.ok) {
-                events.push({ t: 'CARD_PLAYED', by: userId, card })
-                events.push(...translateEngineEvents(res.events))
-            }
-            return { ok: true, events }
+            events.push({ t: 'CARD_PLAYED', by: userId, card })
+            events.push(...translateEngineEvents(res.events))
         }
+        return { ok: true, events }
     }
+    engine.advanceTurn(s, ev)
     return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
 }
 
@@ -303,6 +357,14 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
         const current = engine.currentPlayer(s)
         if (!current || current.id !== userId || current.isEliminated) break
         const hand = current.hand
+
+        if (s.turnState === 'STACKING_SKIP') {
+            // An absent player has no preference — accept the skip stack.
+            const res = applyIntent(game, userId, { kind: 'ACCEPT_SKIP_STACK' })
+            out.push(...res.events)
+            if (!res.ok) break
+            continue
+        }
 
         if (s.turnState === 'WAITING_FOR_ACTION') {
             const ev: EngineEvent[] = []
@@ -485,6 +547,7 @@ export function personalView(
             turnState: 'WAITING_FOR_ACTION',
             direction: 1,
             drawStack: 0,
+            skipStack: 0,
             currentColor: 'red',
             discardTop: null,
             deckCount: 0,
@@ -526,6 +589,7 @@ export function personalView(
         turnState: s.turnState,
         direction: s.direction,
         drawStack: s.drawStack,
+        skipStack: s.skipStack,
         currentColor: s.currentColor,
         discardTop: engine.topCard(s) ?? null,
         deckCount: s.deck.length,

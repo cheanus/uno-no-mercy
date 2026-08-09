@@ -1,0 +1,178 @@
+import { describe, expect, it } from 'vitest'
+import * as engine from '../../shared/engine'
+import type { Card, EngineState, StackingMode } from '../../shared/engine'
+import type { GameRecord, SeatedPlayer } from './game'
+import { applyIntent, autoResolveAbsentTurn, startGame } from './game'
+
+function card(id: string, color: Card['color'], type: Card['type'], value?: number): Card {
+    return { id, color, type, value }
+}
+
+function seat(id: string): SeatedPlayer {
+    return { userId: id, name: `P-${id}` }
+}
+
+function makeGame(players: SeatedPlayer[], stackingMode: StackingMode = 'official'): GameRecord {
+    return startGame(players, stackingMode).game
+}
+
+/**
+ * Deterministic rig for the current player's turn: exact hand, pile top,
+ * deck, and turn fields. Keeps the random deal from startGame out of the
+ * assertions.
+ */
+function rig(
+    game: GameRecord,
+    hand: Card[],
+    top: Card,
+    currentColor: Card['color'],
+    deck: Card[] = [],
+    extras: Partial<EngineState> = {},
+): void {
+    const s = game.engine
+    s.players[0]!.hand = hand
+    s.deck = deck
+    s.discardPile = [top]
+    s.currentColor = currentColor
+    s.currentPlayerIndex = 0
+    s.direction = 1
+    s.turnState = 'WAITING_FOR_ACTION'
+    s.drawStack = 0
+    s.skipStack = 0
+    s.hasCalledUno = {}
+    Object.assign(s, extras)
+}
+
+describe('MULTI_PLAY_CARD', () => {
+    it('plays a valid number chain as one action', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        const r5 = card('h-r5', 'red', 'number', 5)
+        const b5 = card('h-b5', 'blue', 'number', 5)
+        rig(game, [r5, b5, card('fill', 'green', 'number', 9)], card('top5', 'red', 'number', 5), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'MULTI_PLAY_CARD', cardIds: ['h-r5', 'h-b5'], topCardId: 'h-b5' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some(e => e.t === 'MULTI_CARD_PLAYED')).toBe(true)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['fill'])
+        expect(engine.topCard(game.engine)!.id).toBe('h-b5')
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+
+    it('rejects chains whose cards do not share a family', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('h-r5', 'red', 'number', 5)
+        const b6 = card('h-b6', 'blue', 'number', 6)
+        rig(game, [r5, b6], card('top5', 'red', 'number', 5), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'MULTI_PLAY_CARD', cardIds: ['h-r5', 'h-b6'], topCardId: 'h-b6' })
+
+        expect(res.ok).toBe(false)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-r5', 'h-b6'])
+    })
+
+    it('rejects the intent outside WAITING_FOR_ACTION', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5), card('b5', 'blue', 'number', 5)], card('top5', 'red', 'number', 5), 'red', [], { turnState: 'ROULETTE_DRAWING' })
+
+        const res = applyIntent(game, 'p-0', { kind: 'MULTI_PLAY_CARD', cardIds: ['r5', 'b5'], topCardId: 'b5' })
+
+        expect(res.ok).toBe(false)
+    })
+})
+
+describe('ACCEPT_SKIP_STACK', () => {
+    it('accepts the stack, clears it, and reports skippedBy', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top-sk', 'red', 'skip'), 'red',
+            [], { turnState: 'STACKING_SKIP', skipStack: 2 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'ACCEPT_SKIP_STACK' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some(e => e.t === 'SKIP_STACK_ACCEPTED' && e.skippedBy === 2)).toBe(true)
+        expect(game.engine.skipStack).toBe(0)
+        expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
+        expect(game.engine.currentPlayerIndex).toBe(2)
+    })
+
+    it('rejects when not facing a stack', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'ACCEPT_SKIP_STACK' })
+
+        expect(res.ok).toBe(false)
+    })
+})
+
+describe('PLAY_CARD during STACKING_SKIP', () => {
+    it('allows a skip answer and keeps the stacking state', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        const skip = card('h-sk', 'red', 'skip')
+        rig(game, [skip, card('r5', 'red', 'number', 5)], card('top-sk', 'red', 'skip'), 'red',
+            [], { turnState: 'STACKING_SKIP', skipStack: 2 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-sk' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some(e => e.t === 'CARD_PLAYED')).toBe(true)
+        expect(game.engine.turnState).toBe('STACKING_SKIP')
+        // Single-card path overwrites the stack with 1 (it does not accumulate).
+        expect(game.engine.skipStack).toBe(1)
+    })
+
+    it('rejects a non-skip while facing a skip stack', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [], { turnState: 'STACKING_SKIP', skipStack: 3 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'r5' })
+
+        expect(res.ok).toBe(false)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5'])
+    })
+})
+
+describe('DRAW (single-card house rule)', () => {
+    it('draws one card and passes the turn when the draw is not playable', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-b3', 'blue', 'number', 3)])
+
+        const res = applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        expect(res.ok).toBe(true)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5', 'd-b3'])
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+
+    it('auto-plays a playable draw and passes the turn', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-r6', 'red', 'number', 6)])
+
+        const res = applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        expect(res.ok).toBe(true)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5'])
+        expect(engine.topCard(game.engine)!.id).toBe('d-r6')
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+})
+
+describe('autoResolveAbsentTurn', () => {
+    it('auto-accepts a pending skip stack for an absent player', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red',
+            [], { turnState: 'STACKING_SKIP', skipStack: 1 })
+
+        const events = autoResolveAbsentTurn(game, 'p-0')
+
+        expect(events.some(e => e.t === 'TURN_AUTO_RESOLVED')).toBe(true)
+        expect(events.some(e => e.t === 'SKIP_STACK_ACCEPTED' && e.skippedBy === 1)).toBe(true)
+        expect(game.engine.skipStack).toBe(0)
+        expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+})

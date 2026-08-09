@@ -3,6 +3,7 @@ import { shuffleDeck } from './deck'
 import {
     calculateNextPlayerIndex,
     calculateScore,
+    canChainCards,
     canPlayCard,
     checkMercyRule,
     getDrawValue,
@@ -209,13 +210,159 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
         return { ok: true, events: ev }
     }
 
+    // wildReverseDraw4 in 2p: the player who played it faces their own stack
+    // (they can stack out or eat it). handleReverse already flipped direction;
+    // skipping the advance keeps the current player holding drawStack=4.
+    const selfTargets = card.type === 'wildReverseDraw4' && s.players.length === 2
+
     if (card.type !== 'skipEveryone') {
-        if (s.turnState === 'WAITING_FOR_ACTION' || s.turnState === 'ROULETTE_DRAWING' || s.turnState === 'CHOOSING_ROULETTE_COLOR') {
+        if (!selfTargets && (s.turnState === 'WAITING_FOR_ACTION' || s.turnState === 'ROULETTE_DRAWING' || s.turnState === 'CHOOSING_ROULETTE_COLOR')) {
             advanceTurn(s, ev)
         }
     } else {
         // Skip Everyone: turn stays with the current player (play again).
         ev.push({ t: 'PLAY_AGAIN' })
+    }
+
+    return { ok: true, events: ev }
+}
+
+/**
+ * House rule: play several chainable cards as one action. The chain must pass
+ * `canChainCards` (first card matches the pile, rest share its family). The
+ * card named by `topCardId` lands on top; cumulative effects apply to the whole
+ * chain (N skips → skipStack N, odd reverses flip direction, draw values sum).
+ */
+export function playCards(
+    s: EngineState,
+    playerId: string,
+    cardIds: string[],
+    topCardId: string,
+    opts: PlayCardOpts = {}
+): PlayResult {
+    const ev: EngineEvent[] = []
+    const rng = opts.rng ?? Math.random
+
+    const player = s.players.find(p => p.id === playerId)
+    if (!player) return { ok: false, events: ev }
+    const top = topCard(s)
+    if (!top) return { ok: false, events: ev }
+    if (cardIds.length === 0) return { ok: false, events: ev }
+    if (new Set(cardIds).size !== cardIds.length) return { ok: false, events: ev }
+
+    const chain: Card[] = cardIds
+        .map(id => player.hand.find(c => c.id === id))
+        .filter((c): c is Card => !!c)
+    if (chain.length !== cardIds.length) return { ok: false, events: ev }
+    if (!canChainCards(chain, top, s.currentColor, s.drawStack, s.stackingMode)) return { ok: false, events: ev }
+
+    // The chain card that lands on top — drives color + effects like a single play.
+    const chainTop = chain.find(c => c.id === topCardId)
+    if (!chainTop) return { ok: false, events: ev }
+    const handSizeBeforePlay = player.hand.length
+
+    // All chain cards leave the hand; the last one (the top) sits on the pile.
+    for (const c of chain) {
+        const idx = player.hand.findIndex(h => h.id === c.id)
+        player.hand.splice(idx, 1)
+        s.discardPile.push(c)
+    }
+
+    // Color selection is driven by the TOP card, like a single play.
+    if (chainTop.type === 'wildColorRoulette') {
+        // Color comes from the next player (victim) later.
+    } else if (chainTop.color === 'wild') {
+        s.currentColor = opts.selectedColor ?? 'red'
+    } else {
+        s.currentColor = chainTop.color
+    }
+
+    // Counted before the effect runs, after the played cards are out: a Discard
+    // All whose colour is unique in the hand has nothing left to dump, and
+    // handleDiscardAll is then a no-op (mirrors playCard).
+    const discardAllMatches = chainTop.type === 'discardAll'
+        ? player.hand.filter(c => c.color === chainTop.color).length
+        : 0
+
+    const n = chain.length
+    // Whether an effect already moved the turn (skip / roulette), a self-target
+    // that keeps the current player (2p wildReverseDraw4), or a retained turn.
+    let effectAdvanced = false
+    let retainTurn = false
+    let selfTarget = false
+
+    switch (chainTop.type) {
+        case 'skipEveryone':
+            retainTurn = true
+            break
+        case 'discardAll':
+            handleDiscardAll(s, chainTop, ev, opts)
+            break
+        case 'wildColorRoulette':
+            s.rouletteInitiatorId = currentPlayer(s)?.id ?? null
+            s.turnState = 'CHOOSING_ROULETTE_COLOR'
+            advanceTurn(s, ev)
+            effectAdvanced = true
+            break
+        case 'skip':
+            advanceTurn(s, ev)
+            s.skipStack = n
+            s.turnState = 'STACKING_SKIP'
+            effectAdvanced = true
+            break
+        case 'reverse':
+            if (n % 2 === 1) s.direction = s.direction === 1 ? -1 : 1
+            if (s.players.length === 2 && n % 2 === 1) {
+                // 2p: reverse acts as a skip — advance once here, the generic
+                // guard advances again so the player keeps the turn.
+                advanceTurn(s, ev)
+            }
+            break
+        case 'wildReverseDraw4':
+            // Reverse parity + summed draw. In 2p the player faces the stack.
+            if (n % 2 === 1) s.direction = s.direction === 1 ? -1 : 1
+            s.drawStack += n * 4
+            if (s.players.length === 2) selfTarget = true
+            break
+        default: {
+            // Colored draw cards and plain-number chains: sum the draw, and let
+            // the generic advance below pass the turn.
+            const total = chain.reduce((sum, c) => sum + getDrawValue(c), 0)
+            if (total > 0) s.drawStack += total
+            break
+        }
+    }
+
+    // DiscardAll fully owns its resolution once it had matches (mirror playCard).
+    // DiscardAll fully owns its resolution once it had matches (mirror playCard).
+    if (chainTop.type === 'discardAll' && discardAllMatches > 0) return { ok: true, events: ev }
+
+    // Win / UNO-penalty checks run for every chain.
+    if (player.hand.length === 0) {
+        const neededUno = handSizeBeforePlay === 2
+        if (neededUno && !s.hasCalledUno[player.id]) {
+            ev.push({ t: 'UNO_PENALTY', playerId: player.id })
+            drawCardToHand(s, player.id, ev, rng)
+            drawCardToHand(s, player.id, ev, rng)
+            if (s.gameState !== 'GAME_OVER') advanceTurn(s, ev)
+            return { ok: true, events: ev }
+        }
+        endGame(s, player.id, ev)
+        return { ok: true, events: ev }
+    }
+
+    if (player.hand.length === 1 && !s.hasCalledUno[player.id]) {
+        ev.push({ t: 'AT_ONE_UNCALLED', playerId: player.id })
+    }
+
+    if (retainTurn) {
+        ev.push({ t: 'PLAY_AGAIN' })
+        return { ok: true, events: ev }
+    }
+
+    if (!effectAdvanced && !selfTarget
+        && (s.turnState === 'WAITING_FOR_ACTION' || s.turnState === 'ROULETTE_DRAWING' || s.turnState === 'CHOOSING_ROULETTE_COLOR')) {
+        advanceTurn(s, ev)
     }
 
     return { ok: true, events: ev }
@@ -248,12 +395,18 @@ export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[], o
             handleReverse(s, card, ev)
             return
         case 'skip':
+            // House rule: the next player may counter with their own skips;
+            // setting STACKING_SKIP AFTER advanceTurn keeps the state on the
+            // next player (advanceTurn resets turnState).
             advanceTurn(s, ev)
+            s.skipStack = 1
+            s.turnState = 'STACKING_SKIP'
             return
         case 'skipEveryone':
             // Play again — the caller handles turn retention.
             return
         case 'wildColorRoulette':
+            s.rouletteInitiatorId = currentPlayer(s)?.id ?? null
             s.turnState = 'CHOOSING_ROULETTE_COLOR'
             advanceTurn(s, ev)
             return
@@ -401,6 +554,10 @@ export function setRouletteColor(s: EngineState, color: CardColor): boolean {
     if (s.turnState !== 'CHOOSING_ROULETTE_COLOR') return false
     s.rouletteTargetColor = color
     s.turnState = 'ROULETTE_DRAWING'
+    // House rule: the next player names the color, but the ORIGINAL player
+    // (the roulette initiator) draws until a match.
+    const initIdx = s.players.findIndex(p => p.id === s.rouletteInitiatorId)
+    if (initIdx !== -1) s.currentPlayerIndex = initIdx
     return true
 }
 
@@ -445,8 +602,23 @@ export function rouletteDrawStep(s: EngineState, ev: EngineEvent[], rng: Rng = M
 
 export function finishRouletteTurn(s: EngineState, ev: EngineEvent[]): void {
     s.rouletteTargetColor = null
+    s.rouletteInitiatorId = null
     s.turnState = 'WAITING_FOR_ACTION'
     if (s.gameState !== 'GAME_OVER') advanceTurn(s, ev)
+}
+
+/**
+ * House rule: the player facing a skip stack ends the chain by taking the
+ * skips. Advances the turn `skipStack` times and clears the stacking state.
+ * Returns false when not in a stacking-skip state.
+ */
+export function acceptSkipStack(s: EngineState, ev: EngineEvent[]): boolean {
+    if (s.turnState !== 'STACKING_SKIP') return false
+    const n = s.skipStack
+    s.skipStack = 0
+    s.turnState = 'WAITING_FOR_ACTION'
+    for (let i = 0; i < n; i++) advanceTurn(s, ev)
+    return true
 }
 
 /** Draw `count` penalty cards, stopping if the player gets eliminated or the game ends. */

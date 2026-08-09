@@ -80,6 +80,7 @@ function playingView(overrides: Partial<PersonalView> = {}): PersonalView {
         turnState: 'WAITING_FOR_ACTION',
         direction: 1,
         drawStack: 0,
+        skipStack: 0,
         currentColor: 'red',
         discardTop: card('c-top', 'red', 'number', 9),
         deckCount: 100,

@@ -97,8 +97,10 @@
         :cards="visibleHand"
         :is-my-turn="isMyTurn"
         :can-play="canPlayFromHand"
+        :chain-siblings="chainSiblingsForHand"
         :disabled="showColorPicker"
         @play="handlePlayCard"
+        @multi-play="handleMultiPlay"
       />
     </div>
 
@@ -115,6 +117,16 @@
           @click="mpStore.catchPlayer(caughtTarget.user_id)"
         >
           CAUGHT! {{ caughtTarget.name }} forgot UNO
+        </button>
+      </Transition>
+      <!-- House rule: facing a skip stack — take the skips and pass the turn. -->
+      <Transition name="catch-pop">
+        <button
+          v-if="isMyTurn && turnState === 'STACKING_SKIP'"
+          class="catch-btn"
+          @click="mpStore.acceptSkipStack()"
+        >
+          ACCEPT {{ mpStore.skipStack }} SKIP(S)
         </button>
       </Transition>
     </PlayerConsoleBar>
@@ -274,7 +286,7 @@ import PlayerConsoleBar from './PlayerConsoleBar.vue'
 import GameOverModal from './GameOverModal.vue'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import type { Card, CardColor } from '../../types/card'
-import { canPlayCard } from '../../utils/gameRules'
+import { canPlayCard, canChainCards } from '../../utils/gameRules'
 import { countByColor } from '../../utils/gameHelpers'
 import { useStackEscalation } from '../../composables/useStackEscalation'
 import { playDealerIntro } from '../../composables/useDealerIntro'
@@ -306,6 +318,9 @@ const { animateFlyingCard, animateDrawCardsStaggered, killAllFlyingCards } = use
 const isShakeActive = ref(false)
 const showColorPicker = ref(false)
 const pendingCard = ref<Card | null>(null)
+// House-rule chaining: cards + top-card id stashed while the human picks the
+// wild color for the chain's top card (mirrors pendingCard).
+const pendingMulti = ref<{ cards: Card[]; topCardId: string } | null>(null)
 
 // Transient "who played what" feed, driven by the store's broadcast action feed.
 // An opponent caught on 1 card without calling UNO — we can penalize them.
@@ -453,6 +468,11 @@ const mustDraw = computed(() => {
 
 const statusMessage = computed(() => {
   if (mustDraw.value) return 'NO PLAYABLE CARD — TAP THE DECK TO DRAW'
+  if (turnState.value === 'STACKING_SKIP') {
+    return isMyTurn.value
+      ? `SKIP STACK +${mpStore.skipStack} — PLAY SKIPS TO COUNTER OR ACCEPT`
+      : `OPPONENT FACES +${mpStore.skipStack} SKIP STACK`
+  }
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && isMyTurn.value) return 'SELECT PLAYER TO SWAP HANDS'
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && !isMyTurn.value) return 'OPPONENT IS CHOOSING SWAP TARGET...'
   if (turnState.value === 'CHOOSING_ROULETTE_COLOR' && isMyTurn.value) return 'INCOMING ROULETTE! CHOOSE YOUR FATE'
@@ -576,6 +596,7 @@ watch([gameStatus, opponentLeft], () => {
   if (gameStatus.value === 'finished' || opponentLeft.value) {
     showColorPicker.value = false
     pendingCard.value = null
+    pendingMulti.value = null
   }
 })
 
@@ -591,6 +612,7 @@ watch(() => mpStore.selfEliminated, (ko) => {
   showKO.value = true
   showColorPicker.value = false
   pendingCard.value = null
+  pendingMulti.value = null
   isShakeActive.value = true
   setTimeout(() => { isShakeActive.value = false }, 500)
   soundEffects.playSpecialCard()
@@ -829,19 +851,57 @@ async function handlePlayCard(card: Card) {
   await mpStore.playCard(card)
 }
 
+// Predicate handed to HandFan so it can style/gate cards without owning game state.
+// STACKING_SKIP lets the human counter with skip cards only.
+function canPlayFromHand(card: Card): boolean {
+  if (!isMyTurn.value) return false
+  if (turnState.value !== 'WAITING_FOR_ACTION' && turnState.value !== 'STACKING_SKIP') return false
+  if (turnState.value === 'STACKING_SKIP' && card.type !== 'skip') return false
+  if (!topCard.value) return false
+  return canPlayCard(card, topCard.value, currentColor.value, drawStack.value, mpStore.stackingMode)
+}
+
+// House-rule chaining: the other cards in my hand that share the tapped card's
+// chain family (same value / function / draw family).
+function chainSiblingsForHand(card: Card): Card[] {
+  if (!isMyTurn.value) return []
+  if (turnState.value !== 'WAITING_FOR_ACTION' && turnState.value !== 'STACKING_SKIP') return []
+  if (turnState.value === 'STACKING_SKIP' && card.type !== 'skip') return []
+  if (mpStore.actionInProgress) return []
+  if (showColorPicker.value) return []
+  if (!topCard.value) return []
+  return myHand.value.filter(other =>
+    other.id !== card.id &&
+    canChainCards([card, other], topCard.value!, currentColor.value, drawStack.value, mpStore.stackingMode)
+  )
+}
+
+async function handleMultiPlay(cards: Card[], topCardId: string) {
+  if (!isMyTurn.value) return
+  // The chain's TOP card determines the color (mirror handlePlayCard).
+  const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
+  if (top.color === 'wild' && top.type !== 'wildColorRoulette') {
+    pendingMulti.value = { cards, topCardId }
+    showColorPicker.value = true
+    return
+  }
+  // Multi has no flying clone — CardPile's slam is the only visual.
+  mpStore.suppressDiscardSlam = false
+  await mpStore.multiPlayCardAll(cards, topCardId)
+}
+
 async function handleColorSelect(color: CardColor) {
   showColorPicker.value = false
+  if (pendingMulti.value) {
+    await mpStore.multiPlayCardAll(pendingMulti.value.cards, pendingMulti.value.topCardId, color)
+    pendingMulti.value = null
+    return
+  }
   if (pendingCard.value) {
     mpStore.suppressDiscardSlam = true
     await mpStore.playCard(pendingCard.value, color)
     pendingCard.value = null
   }
-}
-
-// Predicate handed to HandFan so it can style/gate cards without owning game state.
-function canPlayFromHand(card: Card): boolean {
-  if (!isMyTurn.value || !topCard.value) return false
-  return canPlayCard(card, topCard.value, currentColor.value, drawStack.value, mpStore.stackingMode)
 }
 
 // Handler for roulette color selection (victim choosing their fate)
