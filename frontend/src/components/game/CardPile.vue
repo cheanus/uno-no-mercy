@@ -59,39 +59,69 @@ import { useGameStore } from '../../stores/gameStore'
 import { useMultiplayerStore } from '../../stores/multiplayerStore'
 
 const props = defineProps<{
-  cards: CardType[]
+  /**
+   * Pile cards for multiplayer (server replaces the array each snapshot).
+   * Ignored when `pileFromStore` is set — single-player subscribes to the
+   * game store's own arrays instead.
+   *
+   * NOTE: deliberately NOT named `cards`: the same name on the computed
+   * below would be shadowed by the prop, and the template would read the
+   * frozen prop snapshot instead of the reactive store array — the exact
+   * "opening card never shows" bug this component fixes.
+   */
+  pileCards: CardType[]
   isDiscard?: boolean
   large?: boolean
+  /**
+   * SP mode: subscribe directly to the game store's pile arrays instead of
+   * the passed props. GameView renders this component through a scoped slot,
+   * and Vue caches scoped-slot functions — an in-place mutation of
+   * store.deck / store.discardPile (push/pop, the engine's style) never
+   * changes the prop identity, so the slot snapshot freezes: the opening
+   * discard card never shows and the deck count lags. Reading the store here
+   * keeps the pile wired to the exact reactive arrays the engine mutates.
+   */
+  pileFromStore?: boolean
 }>()
 
 const topCardRef = ref<HTMLElement | null>(null)
 const { isMobile, isTablet, isShortLandscape } = useScreenSize()
 
+const gameStore = useGameStore()
+const mpStore = useMultiplayerStore()
+
+// Live pile: either the prop snapshot (multiplayer — server replaces the
+// array wholesale each message) or the store's reactive array (single-player
+// — the engine mutates in place).
+const cards = computed<CardType[]>(() => {
+  if (!props.pileFromStore) return props.pileCards
+  return props.isDiscard ? gameStore.discardPile : gameStore.deck
+})
+
 const cardSize = computed(() => {
   // Landscape phones are height-starved — shrink the piles so the table, hand
   // band, and dock all fit without scrolling.
   if (isShortLandscape.value) {
-    return props.large ? { width: 60, height: 84 } : { width: 45, height: 63 }
+    return { width: 62, height: 87 }
   }
-  if (props.large) {
-    if (isMobile.value) return { width: 75, height: 105 }
-    if (isTablet.value) return { width: 90, height: 126 }
-    return { width: 110, height: 154 }
-  }
-  if (isMobile.value) return { width: 55, height: 77 }
-  if (isTablet.value) return { width: 65, height: 91 }
+  if (isMobile.value) return { width: 68, height: 95 }
+  // Mid-size tablets + small desktops
+  if (isTablet.value) return { width: 76, height: 106 }
+  // Full-size tables
+  if (props.large) return { width: 110, height: 154 }
   return { width: 80, height: 112 }
 })
 
-// Show 7 visible cards in the deck stack so it reads as a real pile — was
-// 8 max but offsets were too tight to differentiate.
-const stackDepth = computed(() => Math.min(Math.max(Math.ceil(props.cards.length / 8), 3), 7))
+// Draw pile depth: 8 visible layers max but show a minimum of 3 using 8's
+// pattern of heights. Counts from the REMAINING deck, so the pile shrinks
+// both as cards are drawn AND as the visible stack thins.
+const stackDepth = computed(() => Math.min(Math.max(Math.ceil(cards.value.length / 8), 3), 7))
 // Discard scatter: up to 5 history cards peek behind the top card
-const scatterCount = computed(() => Math.min(Math.max(props.cards.length - 1, 0), 5))
+const scatterCount = computed(() => Math.min(Math.max(cards.value.length - 1, 0), 5))
 
 const topCard = computed(() => {
-  if (props.cards.length === 0) return undefined
-  return props.cards[props.cards.length - 1]
+  if (cards.value.length === 0) return undefined
+  return cards.value[cards.value.length - 1]
 })
 
 function getStackStyle(index: number) {
@@ -130,9 +160,6 @@ function getScatterStyle(index: number) {
   }
 }
 
-const gameStore = useGameStore()
-const mpStore = useMultiplayerStore()
-
 // Trigger the colored ring burst on the parent discard-station whenever a
 // card lands. Lives separately from the slam so it ALWAYS fires (even when
 // the human throws their own card and the slam is suppressed).
@@ -149,7 +176,7 @@ function flashDiscardRing() {
 }
 
 // Animate new card landing on discard pile
-watch(() => props.cards.length, (newLen, oldLen) => {
+watch(() => cards.value.length, (newLen, oldLen) => {
   if (props.isDiscard && newLen > oldLen && topCardRef.value) {
     // The flying-clone in PlayerHand IS the visual when the human throws their
     // own card — skip our own slam for that beat so the user doesn't see two
@@ -176,7 +203,7 @@ watch(() => props.cards.length, (newLen, oldLen) => {
     }
     nextTick(() => {
       if (topCardRef.value) {
-        // Dramatic slam — back.out overshoots and settles, less cartoony than bounce.
+        // Dramatic slam — back.out overshoots and settles, less cartoony.
         gsap.fromTo(topCardRef.value,
           {
             y: -100,

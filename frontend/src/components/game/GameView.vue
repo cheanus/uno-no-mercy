@@ -67,11 +67,11 @@
       @draw="drawCard"
     >
       <template #draw-pile>
-        <CardPile :cards="store.deck" />
+        <CardPile :pile-cards="store.deck" :pile-from-store="true" />
       </template>
-      
+
       <template #discard-pile>
-        <CardPile :cards="store.discardPile" :is-discard="true" :large="true" />
+        <CardPile :pile-cards="store.discardPile" :is-discard="true" :large="true" :pile-from-store="true" />
       </template>
     </BattlePit>
 
@@ -432,9 +432,16 @@ async function animateSingleCardDeal(playerId: string, _card: any): Promise<void
 }
 
 function triggerDrawAnimation(playerId: string, count: number) {
-    const targetEl = playerId === myPlayerId ? playerHandRef.value : opponentRefs.value[playerId]
-    const deckEl = document.querySelector('.draw-station .card-pile') as HTMLElement
-    if (!targetEl || !deckEl) return
+    // Ref targets may still be component instances (or unmounted) when this
+    // watch fires mid-deal — unwrap to a real element. A non-element target
+    // would throw inside getBoundingClientRect and abort the whole component
+    // update, freezing the play table (first render of the opening discard
+    // card included).
+    const raw = playerId === myPlayerId ? playerHandRef.value : opponentRefs.value[playerId]
+    const targetEl = (raw && (raw as any).$el) ? (raw as any).$el : raw
+    if (!(targetEl instanceof HTMLElement)) return
+    const deckEl = document.querySelector('.draw-station .card-pile') as HTMLElement | null
+    if (!deckEl) return
 
     // Use composable for staggered draw animation
     animateDrawCardsStaggered(deckEl, targetEl, count, {

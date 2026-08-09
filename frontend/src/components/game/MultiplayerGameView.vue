@@ -77,11 +77,11 @@
       @draw="handleDraw"
     >
       <template #draw-pile>
-        <CardPile :cards="deckDisplay" />
+        <CardPile :pile-cards="deckDisplay" />
       </template>
       
       <template #discard-pile>
-        <CardPile :cards="discardPile" :is-discard="true" :large="true" />
+        <CardPile :pile-cards="discardPile" :is-discard="true" :large="true" />
       </template>
     </BattlePit>
 
