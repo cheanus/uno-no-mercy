@@ -158,9 +158,11 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             if (s.turnState !== 'WAITING_FOR_ACTION' && s.turnState !== 'STACKING_SKIP') return invalid
             const card = engine.currentPlayer(s)?.hand.find(c => c.id === action.cardId)
             if (!card) return invalid
-            // In a skip stack the only cards that can answer are skips (single
-            // or chained) — anything else must go through ACCEPT_SKIP_STACK.
-            if (s.turnState === 'STACKING_SKIP' && card.type !== 'skip') return invalid
+            // In a skip stack the only cards that can answer are skips — or,
+            // in a 2-player game, reverses (which act as skips there). Anything
+            // else must go through ACCEPT_SKIP_STACK.
+            const twoPlayerReverse = s.players.length === 2 && card.type === 'reverse'
+            if (s.turnState === 'STACKING_SKIP' && card.type !== 'skip' && !twoPlayerReverse) return invalid
             // After a draw-one, the only playable card is the one just drawn
             // (play-or-pass): everything else is blocked until PASS_TURN.
             if (game.pendingDrawnPlayableCardId) {
@@ -189,8 +191,11 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
                 .filter((c): c is Card => !!c)
             if (cards.length !== action.cardIds.length) return invalid
             // Countering a skip stack requires every card in the chain to be a
-            // skip; playCards' canChainCards already enforces homogeneity.
-            if (s.turnState === 'STACKING_SKIP' && cards[0]?.type !== 'skip') return invalid
+            // In a skip stack the only cards that can answer are skips (single
+            // or chained) — or reverses in 2-player games, where reverse == skip.
+            if (s.turnState === 'STACKING_SKIP'
+                && cards[0]?.type !== 'skip'
+                && !(s.players.length === 2 && cards[0]?.type === 'reverse')) return invalid
             const res = engine.playCards(s, userId, action.cardIds, action.topCardId, { selectedColor: action.chosenColor })
             if (!res.ok) return invalid
             return {
@@ -272,15 +277,10 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             const ev: EngineEvent[] = []
             const target = s.players.find(p => p.id === action.targetUserId)
             if (!target || target.id === userId) return invalid
+            // House rule: a 7 is a mandatory hand swap — there is no skip/keep.
             const swapped = engine.swapHands(s, action.targetUserId, ev)
-            if (!swapped && s.turnState === 'CHOOSING_PLAYER_TO_SWAP') return invalid
-            if (swapped) statsFor(game, userId).swapsMade++
-            return { ok: true, events: translateEngineEvents(ev) }
-        }
-
-        case 'SKIP_SWAP': {
-            const ev: EngineEvent[] = []
-            if (!engine.skipSwap(s, ev)) return invalid
+            if (!swapped) return invalid
+            statsFor(game, userId).swapsMade++
             return { ok: true, events: translateEngineEvents(ev) }
         }
 
@@ -402,7 +402,11 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
             continue
         }
         if (s.turnState === 'CHOOSING_PLAYER_TO_SWAP') {
-            const res = applyIntent(game, userId, { kind: 'SKIP_SWAP' })
+            // A 7 is a mandatory swap — an absent player just picks the first
+            // eligible opponent (no skip path exists anymore).
+            const target = s.players.find(p => p.id !== userId && !p.isEliminated)
+            if (!target) break
+            const res = applyIntent(game, userId, { kind: 'SWAP_HANDS', targetUserId: target.id })
             out.push(...res.events)
             if (!res.ok) break
             continue

@@ -49,7 +49,6 @@ export {
     applyCardEffect,
     rotateActiveHands,
     swapHands,
-    skipSwap,
     setRouletteColor,
     rouletteDrawStep,
     finishRouletteTurn,

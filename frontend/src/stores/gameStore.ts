@@ -581,20 +581,13 @@ export const useGameStore = defineStore('game', () => {
 
     function swapHands(targetPlayerId: string) {
         if (turnState.value !== 'CHOOSING_PLAYER_TO_SWAP') return
-        const initiatorId = swapInitiatorId.value
+        const invokerId = swapInitiatorId.value
         const ev: EngineEvent[] = []
         const swapped = engine.swapHands(engineState, targetPlayerId, ev)
-        if (swapped && initiatorId) {
-            const s = playerStats.value[initiatorId]
+        if (swapped && invokerId) {
+            const s = playerStats.value[invokerId]
             if (s) s.swapsMade++
         }
-        applyEvents(ev)
-    }
-
-    function skipSwap() {
-        if (turnState.value !== 'CHOOSING_PLAYER_TO_SWAP') return
-        const ev: EngineEvent[] = []
-        engine.skipSwap(engineState, ev)
         applyEvents(ev)
     }
 
@@ -667,12 +660,14 @@ export const useGameStore = defineStore('game', () => {
         }
 
         // House rule — skip stack: the bot faces N stacked skips. Counter
-        // with one skip if it can; otherwise accept the stack.
+        // with one skip if it can (or a reverse in 2p, where reverse == skip);
+        // otherwise accept the stack.
         if (turnState.value === 'STACKING_SKIP') {
             const top = topCard.value
             if (!top) return
             const playableSkips = bot.hand.filter(c =>
-                c.type === 'skip' && canPlayCard(c, top, currentColor.value, 0)
+                (c.type === 'skip' || (players.value.length === 2 && c.type === 'reverse'))
+                && canPlayCard(c, top, currentColor.value, 0)
             )
             if (playableSkips.length > 0) playerActionPlayCard(playableSkips[0]!)
             else acceptSkipStackStore()
@@ -854,7 +849,6 @@ export const useGameStore = defineStore('game', () => {
         playDrawnCard,
         passDrawnCard,
         swapHands,
-        skipSwap,
         playerActionPlayCard,
         playerActionMultiPlay,
         acceptSkipStack: acceptSkipStackStore,

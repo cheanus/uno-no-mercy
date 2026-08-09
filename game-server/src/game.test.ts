@@ -132,6 +132,46 @@ describe('PLAY_CARD during STACKING_SKIP', () => {
         expect(res.ok).toBe(false)
         expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5'])
     })
+
+    it('2p: allows a reverse answer — reverse acts as a skip there', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const rev = card('h-rev', 'red', 'reverse')
+        rig(game, [rev, card('b3', 'blue', 'number', 3)], card('top-sk', 'red', 'skip'), 'red',
+            [], { turnState: 'STACKING_SKIP', skipStack: 2 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some(e => e.t === 'CARD_PLAYED')).toBe(true)
+        // The reverse stacks one token (single-card path overwrites the stack).
+        expect(game.engine.skipStack).toBe(1)
+        expect(game.engine.turnState).toBe('STACKING_SKIP')
+    })
+
+    it('3p: a reverse is NOT a legal answer to a skip stack', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        const rev = card('h-rev', 'red', 'reverse')
+        rig(game, [rev, card('b3', 'blue', 'number', 3)], card('top-sk', 'red', 'skip'), 'red',
+            [], { turnState: 'STACKING_SKIP', skipStack: 2 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
+
+        expect(res.ok).toBe(false)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-rev', 'b3'])
+    })
+
+    it('2p: a PLAY_CARD of a single reverse enters STACKING_SKIP (reverse == skip)', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const rev = card('h-rev', 'red', 'reverse')
+        rig(game, [rev, card('b3', 'blue', 'number', 3)], card('top5', 'red', 'number', 5), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
+
+        expect(res.ok).toBe(true)
+        expect(game.engine.currentPlayerIndex).toBe(1)
+        expect(game.engine.skipStack).toBe(1)
+        expect(game.engine.turnState).toBe('STACKING_SKIP')
+    })
 })
 
 describe('DRAW (single-card house rule)', () => {
@@ -250,5 +290,26 @@ describe('autoResolveAbsentTurn', () => {
         expect(events.some(e => e.t === 'TURN_AUTO_RESOLVED')).toBe(true)
         expect(game.pendingDrawnPlayableCardId).toBeNull()
         expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+
+    it("a 7's swap is mandatory: an absent player auto-swaps with the first eligible opponent", () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        const hand0 = [card('h-a', 'red', 'number', 5), card('h-b', 'blue', 'number', 6)]
+        const hand1 = [card('h-c', 'green', 'skip')]
+        rig(game, hand0, card('top7', 'red', 'number', 7), 'red', [], { swapInitiatorId: 'p-0' })
+        game.engine.players[1]!.hand = hand1
+        game.engine.turnState = 'CHOOSING_PLAYER_TO_SWAP'
+        const p2Hand = game.engine.players[2]!.hand
+
+        const events = autoResolveAbsentTurn(game, 'p-0')
+
+        expect(events.some(e => e.t === 'TURN_AUTO_RESOLVED')).toBe(true)
+        // Hands actually swapped: p-0 took p-1's hand, p-2's is untouched.
+        expect(game.engine.players[0]!.hand.map(c => c.id).sort()).toEqual(['h-c'])
+        expect(game.engine.players[1]!.hand.map(c => c.id).sort()).toEqual(['h-a', 'h-b'])
+        // p-2's dealt hand is untouched (still the original array).
+        expect(game.engine.players[2]!.hand).toBe(p2Hand)
+        // Turn proceeds to the next player.
+        expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
     })
 })

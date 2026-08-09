@@ -125,6 +125,38 @@ describe('playCard', () => {
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
+    it('2p: a single reverse acts as a skip — one token on the opponent, who may counter', () => {
+        const rev = card('c-rev', 'red', 'reverse')
+        const s = makeState({
+            players: [player('p-0', 'You', [rev, red5]), player('p-1', 'B1')],
+        })
+
+        const res = playCard(s, 'p-0', 'c-rev')
+
+        expect(res.ok).toBe(true)
+        expect(s.direction).toBe(-1)
+        // Opponent faces one skip token (reverse == skip in 2p).
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.skipStack).toBe(1)
+        expect(s.turnState).toBe('STACKING_SKIP')
+    })
+
+    it('3p: a single reverse never stacks — it just flips direction', () => {
+        const rev = card('c-rev3', 'red', 'reverse')
+        const s = makeState({
+            players: [player('p-0', 'You', [rev, red5]), player('p-1', 'B1'), player('p-2', 'B2')],
+        })
+
+        const res = playCard(s, 'p-0', 'c-rev3')
+
+        expect(res.ok).toBe(true)
+        expect(s.direction).toBe(-1)
+        expect(s.skipStack).toBe(0)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        // Direction flipped, so play moves to the previous seat (index 2).
+        expect(s.currentPlayerIndex).toBe(2)
+    })
+
     it('wins when a Discard All empties the hand', () => {
         const discallRed = card('c-da', 'red', 'discardAll')
         const r3 = card('c-r3', 'red', 'number', 3)
@@ -432,7 +464,7 @@ describe('playCards', () => {
         expect(s.currentPlayerIndex).toBe(1)
     })
 
-    it('flips direction and keeps the turn for an odd reverse chain in 2 players', () => {
+    it('2p: an odd reverse chain acts as a skip — stacking N tokens on the opponent', () => {
         const revs = [card('r1', 'red', 'reverse'), card('r2', 'blue', 'reverse'), card('r3', 'green', 'reverse')]
         const s = makeState({
             players: [player('p-0', 'You', [...revs, red5]), player('p-1', 'B1')],
@@ -442,8 +474,27 @@ describe('playCards', () => {
 
         expect(res.ok).toBe(true)
         expect(s.direction).toBe(-1)
-        // 2p reverse = double advance: the actor keeps the turn.
-        expect(s.currentPlayerIndex).toBe(0)
+        // 2p reverse == skip: the opponent faces one token per reverse in the
+        // odd chain (serial skip-token flow, same as a skip chain).
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.skipStack).toBe(3)
+        expect(s.turnState).toBe('STACKING_SKIP')
+    })
+
+    it('2p: an even reverse chain does not stack — just flips direction and passes the turn', () => {
+        const revs = [card('r1', 'red', 'reverse'), card('r2', 'blue', 'reverse')]
+        const s = makeState({
+            players: [player('p-0', 'You', [...revs, red5]), player('p-1', 'B1')],
+        })
+
+        const res = playCards(s, 'p-0', ['r1', 'r2'], 'r2')
+
+        expect(res.ok).toBe(true)
+        expect(s.direction).toBe(1)
+        expect(s.skipStack).toBe(0)
+        // The generic advance hands the turn to the opponent normally.
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
     it('3 reverses in 3 players flip direction and advance to the next player', () => {

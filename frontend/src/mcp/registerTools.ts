@@ -186,7 +186,7 @@ export function registerMcpTools(pinia: Pinia): void {
         }
         switch (ts) {
             case 'CHOOSING_PLAYER_TO_SWAP':
-                return { action: 'choose_swap_target', options: { players: opponents(), may_skip: true } }
+                return { action: 'choose_swap_target', options: { players: opponents() } }
             case 'CHOOSING_ROULETTE_COLOR':
                 return { action: 'choose_roulette_color', options: { colors: COLORS } }
             case 'DEALING':
@@ -458,7 +458,7 @@ export function registerMcpTools(pinia: Pinia): void {
         },
         {
             name: 'swap_hands',
-            description: 'After playing a number 7, swap your entire hand with the chosen opponent.',
+            description: 'After playing a number 7 — a mandatory swap — swap your entire hand with the chosen opponent.',
             inputSchema: {
                 type: 'object',
                 properties: { target_player_id: { type: 'string' } },
@@ -473,18 +473,7 @@ export function registerMcpTools(pinia: Pinia): void {
             },
         },
         {
-            name: 'skip_swap',
-            description: 'Decline the number 7 swap and pass your turn.',
-            inputSchema: noArgs,
-            handler: async () => {
-                requireMyTurn()
-                if (mode() === 'multi') await mp.skipSwap()
-                else sp.skipSwap()
-                return buildState()
-            },
-        },
-        {
-            name: 'set_roulette_color',
+            name: 'call_uno',
             description: 'Choose the target color when you are the victim of a wild color roulette.',
             inputSchema: {
                 type: 'object',
@@ -548,7 +537,7 @@ export function registerMcpTools(pinia: Pinia): void {
                 names.push('pick_wild_color')
                 break
             case 'choose_swap_target':
-                names.push('swap_hands', 'skip_swap')
+                names.push('swap_hands')
                 break
             case 'choose_roulette_color':
                 names.push('set_roulette_color')

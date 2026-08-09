@@ -8,7 +8,7 @@
         <h3 class="select-title">SWAP HANDS</h3>
       </header>
 
-      <p class="select-desc">Pick a player to swap your hand with.</p>
+      <p class="select-desc">Pick a player — the swap is mandatory.</p>
 
       <ul class="players-list">
         <li v-for="player in eligiblePlayers" :key="player.id">
@@ -22,10 +22,6 @@
           </button>
         </li>
       </ul>
-
-      <Button variant="ghost" size="md" block @click="$emit('skip')">
-        KEEP MY HAND
-      </Button>
     </div>
   </Modal>
 </template>
@@ -34,7 +30,6 @@
 import type { Player } from '../../types/card'
 import { vFocusRing } from '../../directives/focusRing'
 import Modal from '../ui/Modal.vue'
-import Button from '../ui/Button.vue'
 
 defineProps<{
   eligiblePlayers: Player[]
@@ -42,7 +37,6 @@ defineProps<{
 
 defineEmits<{
   (e: 'select', playerId: string): void
-  (e: 'skip'): void
 }>()
 </script>
 

@@ -708,10 +708,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         sendIntent({ kind: 'SWAP_HANDS', targetUserId })
     }
 
-    async function skipSwap() {
-        sendIntent({ kind: 'SKIP_SWAP' })
-    }
-
     async function setRouletteColor(color: CardColor) {
         sendIntent({ kind: 'SET_ROULETTE_COLOR', color })
     }
@@ -776,7 +772,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         acceptSkipStack,
         drawCard,
         swapHands,
-        skipSwap,
         setRouletteColor,
         playDrawnWildCard,
         passTurn,

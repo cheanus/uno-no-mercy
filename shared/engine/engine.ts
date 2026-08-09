@@ -318,9 +318,13 @@ export function playCards(
         case 'reverse':
             if (n % 2 === 1) s.direction = s.direction === 1 ? -1 : 1
             if (s.players.length === 2 && n % 2 === 1) {
-                // 2p: reverse acts as a skip — advance once here, the generic
-                // guard advances again so the player keeps the turn.
+                // 2p: reverse acts as a skip — each reverse in an odd chain is
+                // one skip token, same serial token flow as a skip chain (the
+                // next player may counter skip/reverse or accept).
                 advanceTurn(s, ev)
+                s.skipStack = n
+                s.turnState = 'STACKING_SKIP'
+                effectAdvanced = true
             }
             break
         case 'wildReverseDraw4':
@@ -439,8 +443,15 @@ function handleReverse(s: EngineState, card: Card, ev: EngineEvent[]): void {
     const isTwoPlayer = s.players.length === 2
     if (isTwoPlayer) {
         if (card.type === 'reverse') {
-            // Reverse acts as Skip in 2p
+            // 2p: reverse acts as a skip — same serial skip-token flow as a
+            // skip card. The next player is skipped but may counter with their
+            // own skip/reverse (2p) or accept the token. STACKING_SKIP is set
+            // AFTER advanceTurn so the turn state sits on the next player.
+            s.direction = s.direction === 1 ? -1 : 1
             advanceTurn(s, ev)
+            s.skipStack = 1
+            s.turnState = 'STACKING_SKIP'
+            return
         }
         // Wild Reverse Draw 4 in 2p: just reverse direction, penalty goes to opponent
         s.direction = s.direction === 1 ? -1 : 1
@@ -498,13 +509,6 @@ export function swapHands(s: EngineState, targetPlayerId: string, ev: EngineEven
     s.turnState = 'WAITING_FOR_ACTION'
     advanceTurn(s, ev)
     return swapped
-}
-
-export function skipSwap(s: EngineState, ev: EngineEvent[]): boolean {
-    if (s.turnState !== 'CHOOSING_PLAYER_TO_SWAP') return false
-    s.turnState = 'WAITING_FOR_ACTION'
-    advanceTurn(s, ev)
-    return true
 }
 
 export function setRouletteColor(s: EngineState, color: CardColor): boolean {
@@ -608,9 +612,13 @@ export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = M
         // First player is skipped
         advanceTurn(s, ev)
     } else if (firstCard.type === 'reverse') {
-        // Reverse direction (in 2-player, first player gets skipped)
+        // 2p: reverse acts as a skip — the first player faces one skip token
+        // (serial-token flow: they may counter or accept). Larger games: just
+        // flip direction so the first player still goes.
         if (s.players.length === 2) {
             advanceTurn(s, ev)
+            s.skipStack = 1
+            s.turnState = 'STACKING_SKIP'
         } else {
             s.direction = -1
         }

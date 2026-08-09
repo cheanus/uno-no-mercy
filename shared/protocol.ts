@@ -19,7 +19,6 @@ export type IntentAction =
     | { kind: 'CHOOSE_DRAWN_WILD_COLOR'; color: CardColor }
     | { kind: 'SET_ROULETTE_COLOR'; color: CardColor }
     | { kind: 'SWAP_HANDS'; targetUserId: string }
-    | { kind: 'SKIP_SWAP' }
     | { kind: 'CALL_UNO' }
     | { kind: 'CATCH_UNO'; targetUserId: string }
 
