@@ -608,12 +608,12 @@ export const useGameStore = defineStore('game', () => {
 
     // House rule: play several chainable cards as one action via the engine.
     // A freshly drawn card is never chainable — declined while pending.
-    function playerActionMultiPlay(cards: Card[], topCardId: string, selectedColor?: CardColor) {
+    function playerActionMultiPlay(cards: Card[], topCardId: string, selectedColor?: CardColor, useDragon = false) {
         if (!currentPlayer.value || pendingDrawnPlayCard.value) return
         actionInProgress.value = true
         const res = engine.playCards(
             engineState, currentPlayer.value.id, cards.map(c => c.id), topCardId,
-            { selectedColor, rng: hostRng },
+            { selectedColor, rng: hostRng, useDragon },
         )
         if (!res.ok) return
 

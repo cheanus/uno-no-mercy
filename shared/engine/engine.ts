@@ -130,6 +130,8 @@ export function advanceTurn(s: EngineState, ev: EngineEvent[]): void {
 export interface PlayCardOpts {
     selectedColor?: CardColor
     rng?: Rng
+    /** «龙» (house rule): opt into the Dragon skill on a 4+ number card chain. */
+    useDragon?: boolean
 }
 
 export interface PlayResult {
@@ -370,6 +372,20 @@ export function playCards(
             return { ok: true, events: ev }
         }
         endGame(s, player.id, ev)
+        return { ok: true, events: ev }
+    }
+
+    // «龙» (house rule): a chain of 4+ number cards can become a Dragon —
+    // draw up to 24 cards (one short of the mercy line, no-op if already there)
+    // and keep the turn for one more play. Optional: only with opts.useDragon.
+    const isDragonChain = opts.useDragon === true
+        && chain.length >= 4
+        && chainTop.type === 'number'
+    if (isDragonChain && s.gameState !== 'GAME_OVER') {
+        while (player.hand.length < 24) {
+            if (!drawCardToHand(s, player.id, ev, rng)) break
+        }
+        ev.push({ t: 'PLAY_AGAIN' })
         return { ok: true, events: ev }
     }
 

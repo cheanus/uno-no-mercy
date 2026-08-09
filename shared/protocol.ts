@@ -12,7 +12,7 @@ export interface PresencePlayer {
 
 export type IntentAction =
     | { kind: 'PLAY_CARD'; cardId: string; chosenColor?: CardColor }
-    | { kind: 'MULTI_PLAY_CARD'; cardIds: string[]; topCardId: string; chosenColor?: CardColor }
+    | { kind: 'MULTI_PLAY_CARD'; cardIds: string[]; topCardId: string; chosenColor?: CardColor; useDragon?: boolean }
     | { kind: 'DRAW' }
     | { kind: 'ACCEPT_SKIP_STACK' }
     | { kind: 'PASS_TURN' }

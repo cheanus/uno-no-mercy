@@ -565,6 +565,104 @@ describe('playCards', () => {
         expect(s.currentPlayerIndex).toBe(1)
         expect(s.gameState).toBe('PLAYING')
     })
+
+    it('«龙»: a 4 number chain with useDragon draws to 24 cards and keeps the turn', () => {
+        const cards = [
+            red5,
+            card('c-b5', 'blue', 'number', 5),
+            card('c-g5', 'green', 'number', 5),
+            card('c-ys', 'yellow', 'number', 5),
+        ]
+        const deck: Card[] = Array.from({ length: 40 }, (_, i) => card(`d-${i}`, 'green', 'number', (i % 9) + 1))
+        const s = makeState({
+            players: [player('p-0', 'You', [...cards, card('h-1', 'green', 'number', 1)]), player('p-1', 'B1')],
+            deck,
+        })
+
+        const res = playCards(s, 'p-0', cards.map(c => c.id), 'c-ys', { useDragon: true })
+
+        expect(res.ok).toBe(true)
+        // 1 out + 24 drawn = 24 (one under the mercy line).
+        expect(s.players[0]!.hand.length).toBe(24)
+        // The Dragon keeps the turn for one more play.
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(true)
+    })
+
+    it('«龙»: the same chain without DragonD draws normally and passes the turn', () => {
+        const cards = [
+            red5,
+            card('c-b5', 'blue', 'number', 5),
+            card('c-g5', 'green', 'number', 5),
+            card('c-ys', 'yellow', 'number', 5),
+        ]
+        const deck: Card[] = Array.from({ length: 40 }, (_, i) => card(`d-${i}`, 'green', 'number', (i % 9) + 1))
+        const s = makeState({
+            players: [player('p-0', 'You', [...cards, card('h-1', 'green', 'number', 1)]), player('p-1', 'B1')],
+            deck,
+        })
+
+        const res = playCards(s, 'p-0', cards.map(c => c.id), 'c-ys')
+
+        expect(res.ok).toBe(true)
+        expect(s.players[0]!.hand.length).toBe(1)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(false)
+    })
+
+    it('«龙»: a 3-card number chain cannot be the Dragon — useDragon is ignored', () => {
+        const cards = [red5, card('c-b5', 'blue', 'number', 5), card('c-g5', 'green', 'number', 5)]
+        const s = makeState({
+            players: [player('p-0', 'You', [...cards, card('h-1', 'green', 'number', 1)]), player('p-1', 'B1')],
+            deck: [card('d-1', 'green', 'number', 1)],
+        })
+
+        const res = playCards(s, 'p-0', cards.map(c => c.id), 'c-g5', { useDragon: true })
+
+        expect(res.ok).toBe(true)
+        expect(s.players[0]!.hand.length).toBe(1)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(false)
+    })
+
+    it('«龙»: a non-number chain ignores useDragon (skip stack works as always)', () => {
+        const skip4 = [
+            card('s-a', 'red', 'skip'), card('s-b', 'blue', 'skip'),
+            card('s-c', 'green', 'skip'), card('s-d', 'yellow', 'skip'),
+        ]
+        const s = makeState({
+            players: [player('p-0', 'You', [...skip4]), player('p-1', 'B1')],
+        })
+
+        const res = playCards(s, 'p-0', skip4.map(c => c.id), 's-d', { useDragon: true })
+
+        expect(res.ok).toBe(true)
+        expect(s.skipStack).toBe(4)
+        expect(s.turnState).toBe('STACKING_SKIP')
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(false)
+    })
+
+    it('«龙»: a hand already at 24 draws nothing but still replays', () => {
+        const cards = [
+            red5,
+            card('c-b5', 'blue', 'number', 5),
+            card('c-g5', 'green', 'number', 5),
+            card('c-ys5', 'yellow', 'number', 5),
+        ]
+        const others: Card[] = Array.from({ length: 24 }, (_, i) => card(`x-${i}`, 'blue', 'number', (i % 9) + 1))
+        const s = makeState({
+            players: [player('p-0', 'You', [...cards, ...others]), player('p-1', 'B1')],
+            deck: [],
+        })
+
+        const res = playCards(s, 'p-0', cards.map(c => c.id), 'c-ys5', { useDragon: true })
+
+        expect(res.ok).toBe(true)
+        expect(s.players[0]!.hand.length).toBe(24)
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(true)
+    })
 })
 
 describe('wildReverseDraw4 parity in 2 players', () => {

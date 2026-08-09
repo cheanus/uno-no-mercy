@@ -79,6 +79,33 @@ describe('MULTI_PLAY_CARD', () => {
 
         expect(res.ok).toBe(false)
     })
+
+    it('«龙»: a 4+ number chain with useDragon draws to 24 and keeps the turn', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const chain = [
+            card('h-r5', 'red', 'number', 5),
+            card('h-b5', 'blue', 'number', 5),
+            card('h-g5', 'green', 'number', 5),
+            card('h-y5', 'yellow', 'number', 5),
+        ]
+        const deck: Card[] = Array.from({ length: 40 }, (_, i) => card(`d-${i}`, 'blue', 'number', (i % 9) + 1))
+        rig(game, [...chain, card('fill', 'green', 'number', 9)], card('top5', 'red', 'number', 5), 'red', deck)
+
+        const res = applyIntent(game, 'p-0', {
+            kind: 'MULTI_PLAY_CARD',
+            cardIds: chain.map(c => c.id),
+            topCardId: 'h-y5',
+            useDragon: true,
+        })
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some(e => e.t === 'MULTI_CARD_PLAYED')).toBe(true)
+        // PLAY_AGAIN is folded into snapshots server-side (translateEngineEvents
+        // drops it); the retained turn shows up as the player still being current.
+        expect(game.engine.players[0]!.hand.length).toBe(24)
+        expect(game.engine.currentPlayerIndex).toBe(0)
+        expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
+    })
 })
 
 describe('ACCEPT_SKIP_STACK', () => {

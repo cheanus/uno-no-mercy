@@ -316,7 +316,7 @@ const showColorPicker = ref(false)
 const pendingCard = ref<Card | null>(null)
 // House-rule chaining: cards + top-card id stashed while the human picks the
 // wild color for the chain's top card (mirrors pendingCard).
-const pendingMulti = ref<{ cards: Card[]; topCardId: string } | null>(null)
+const pendingMulti = ref<{ cards: Card[]; topCardId: string; useDragon?: boolean } | null>(null)
 
 // Transient "who played what" feed, driven by the store's broadcast action feed.
 // An opponent caught on 1 card without calling UNO — we can penalize them.
@@ -870,24 +870,24 @@ function chainSiblingsForHand(card: Card): Card[] {
   )
 }
 
-async function handleMultiPlay(cards: Card[], topCardId: string) {
+async function handleMultiPlay(cards: Card[], topCardId: string, useDragon = false) {
   if (!isMyTurn.value) return
   // The chain's TOP card determines the color (mirror handlePlayCard).
   const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
   if (top.color === 'wild' && top.type !== 'wildColorRoulette') {
-    pendingMulti.value = { cards, topCardId }
+    pendingMulti.value = { cards, topCardId, useDragon }
     showColorPicker.value = true
     return
   }
   // Multi has no flying clone — CardPile's slam is the only visual.
   mpStore.suppressDiscardSlam = false
-  await mpStore.multiPlayCardAll(cards, topCardId)
+  await mpStore.multiPlayCardAll(cards, topCardId, undefined, useDragon)
 }
 
 async function handleColorSelect(color: CardColor) {
   showColorPicker.value = false
   if (pendingMulti.value) {
-    await mpStore.multiPlayCardAll(pendingMulti.value.cards, pendingMulti.value.topCardId, color)
+    await mpStore.multiPlayCardAll(pendingMulti.value.cards, pendingMulti.value.topCardId, color, pendingMulti.value.useDragon)
     pendingMulti.value = null
     return
   }

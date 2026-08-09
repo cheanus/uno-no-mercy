@@ -127,6 +127,14 @@
             >
               PLAY {{ chainSelectedCount + 1 }}
             </button>
+            <button
+              type="button"
+              class="chain-btn chain-btn-dragon"
+              :disabled="!isDragonReady"
+              @click="playAsDragon"
+            >
+              DRAGON ×{{ chainTotalCount }}
+            </button>
           </footer>
         </div>
       </div>
@@ -165,7 +173,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (e: 'play', card: CardType): void
-  (e: 'multiPlay', cards: CardType[], topCardId: string): void
+  (e: 'multiPlay', cards: CardType[], topCardId: string, useDragon?: boolean): void
 }>()
 
 const { screenWidth, screenHeight, isCoarsePointer, isMobile, isTablet } = useScreenSize()
@@ -391,6 +399,24 @@ function playManyCards() {
   const topCardId = cards[cards.length - 1]!.id
   closeChainPicker()
   emit('multiPlay', cards, topCardId)
+}
+
+// «龙» (house rule): the chain becomes a Dragon when at least 4 number cards
+// are lined up — draw to 24 and replay the turn. Only number chains qualify
+// (canChainCards already guarantees same-family siblings, so checking the base
+// type suffices).
+const isDragonReady = computed(() => {
+  if (!chainBase.value || chainSelectedCount.value === 0) return false
+  return chainBase.value.type === 'number' && chainSelectedCount.value + 1 >= 4
+})
+const chainTotalCount = computed(() => chainSelectedCount.value + 1)
+
+function playAsDragon() {
+  if (!chainBase.value || !isDragonReady.value) return
+  const cards = [chainBase.value, ...selectedChainCards.value]
+  const topCardId = cards[cards.length - 1]!.id
+  closeChainPicker()
+  emit('multiPlay', cards, topCardId, true)
 }
 
 // Escape-to-close, scoped to the picker's lifetime (document noise-free).
@@ -951,6 +977,13 @@ function triggerPileFlash(color: string) {
   background: var(--color-neon-blue, #2ad4ff);
   color: #04121a;
   box-shadow: 0 0 18px rgba(0, 243, 255, 0.4);
+}
+
+/* «龙» (house rule): amber dragon — draw to 24 and keep the turn. */
+.chain-btn-dragon {
+  background: linear-gradient(135deg, #ff9a2a, #ff5e3a);
+  color: #1a0e02;
+  box-shadow: 0 0 18px rgba(255, 140, 40, 0.45);
 }
 
 .chain-pop-enter-active,

@@ -196,7 +196,7 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             if (s.turnState === 'STACKING_SKIP'
                 && cards[0]?.type !== 'skip'
                 && !(s.players.length === 2 && cards[0]?.type === 'reverse')) return invalid
-            const res = engine.playCards(s, userId, action.cardIds, action.topCardId, { selectedColor: action.chosenColor })
+            const res = engine.playCards(s, userId, action.cardIds, action.topCardId, { selectedColor: action.chosenColor, useDragon: action.useDragon })
             if (!res.ok) return invalid
             return {
                 ok: true,

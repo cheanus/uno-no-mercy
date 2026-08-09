@@ -683,11 +683,11 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
     // House rule: play several chainable cards as one action. A card that was
     // just drawn can never be part of a chain.
-    async function multiPlayCardAll(cards: Card[], topCardId: string, selectedColor?: CardColor) {
+    async function multiPlayCardAll(cards: Card[], topCardId: string, selectedColor?: CardColor, useDragon = false) {
         if (!isMyTurn.value || actionInProgress.value || pendingDrawnPlayableCard.value) return
         actionInProgress.value = true
         suppressDiscardSlam.value = true
-        sendIntent({ kind: 'MULTI_PLAY_CARD', cardIds: cards.map(c => c.id), topCardId, chosenColor: selectedColor }, {
+        sendIntent({ kind: 'MULTI_PLAY_CARD', cardIds: cards.map(c => c.id), topCardId, chosenColor: selectedColor, useDragon }, {
             optimistic: (v) => {
                 if (v.you) v.you.hand = v.you.hand.filter(c => !cards.some(sx => sx.id === c.id))
                 const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!

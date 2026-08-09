@@ -235,7 +235,7 @@ const showColorPicker = ref(false)
 const pendingWildCard = ref<CardType | null>(null)
 // House-rule chaining: cards + top-card id stashed while the human picks the
 // wild color for the chain's top card (mirrors pendingWildCard).
-const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string } | null>(null)
+const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string; useDragon?: boolean } | null>(null)
 
 // Predicate handed to HandFan — mirrors the old in-hand canPlay, store-driven.
 // STACKING_SKIP lets the human counter with skip cards only — or with reverses
@@ -281,23 +281,23 @@ function handlePlayFromHand(card: CardType) {
   store.playerActionPlayCard(card)
 }
 
-function handleMultiPlayFromHand(cards: CardType[], topCardId: string) {
+function handleMultiPlayFromHand(cards: CardType[], topCardId: string, useDragon = false) {
   // The chain's TOP card determines the color (mirror handlePlayFromHand).
   const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
   if (top.color === 'wild' && top.type !== 'wildColorRoulette') {
-    pendingMultiPlay.value = { cards, topCardId }
+    pendingMultiPlay.value = { cards, topCardId, useDragon }
     showColorPicker.value = true
     return
   }
   // Multi has no flying clone — CardPile's slam is the only visual.
   store.suppressDiscardSlam = false
-  store.playerActionMultiPlay(cards, topCardId)
+  store.playerActionMultiPlay(cards, topCardId, undefined, useDragon)
 }
 
 function handleWildColorSelect(color: CardColor) {
   showColorPicker.value = false
   if (pendingMultiPlay.value) {
-    store.playerActionMultiPlay(pendingMultiPlay.value.cards, pendingMultiPlay.value.topCardId, color)
+    store.playerActionMultiPlay(pendingMultiPlay.value.cards, pendingMultiPlay.value.topCardId, color, pendingMultiPlay.value.useDragon)
     pendingMultiPlay.value = null
     return
   }
