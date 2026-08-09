@@ -177,6 +177,7 @@
 - ⭐ **2 人局里 Reverse 完全等同于 Skip**:打出 Reverse(或奇数列 Reverse)后,对手进入 **STACKING_SKIP** 并面对 **1 枚令牌**(奇数列 N 张 → N 枚);对手可「反击(2 人局里 Reverse 也是合法反击)」或「ACCEPT」,逐枚下传。
 - 3 人及以上:Reverse 仍只是反转方向,**不**产生令牌。
 - 2 人局开局翻转的牌若为 Reverse,同样按令牌流程处理(第一玩家可反击或接受)。
+- 「相当于 Skip」**只指效果**:Reverse 本身仍是 Reverse。出牌匹配照旧按它自己的类型与颜色(顶牌是蓝 Skip 时,红 Reverse **接不上**——颜色、类型都不匹配;蓝 Reverse 可以,同色);连锁中也**不能**把 Reverse 与 Skip 混入同一条链(类型不同)。
 
 ---
 

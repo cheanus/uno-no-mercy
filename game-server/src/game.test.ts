@@ -172,6 +172,32 @@ describe('PLAY_CARD during STACKING_SKIP', () => {
         expect(game.engine.skipStack).toBe(1)
         expect(game.engine.turnState).toBe('STACKING_SKIP')
     })
+
+    it('2p: matching still applies — a red reverse cannot answer a BLUE skip', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const rev = card('h-rev', 'red', 'reverse')
+        // Blue skip on top: red reverse matches neither color nor type.
+        rig(game, [rev], card('top-bsk', 'blue', 'skip'), 'blue',
+            [], { turnState: 'STACKING_SKIP', skipStack: 2 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
+
+        expect(res.ok).toBe(false)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-rev'])
+    })
+
+    it('2p: a matched reverse answers a skip stack (same color beats type mismatch)', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const rev = card('h-rev', 'blue', 'reverse')
+        rig(game, [rev], card('top-bsk', 'blue', 'skip'), 'blue',
+            [], { turnState: 'STACKING_SKIP', skipStack: 2 })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
+
+        expect(res.ok).toBe(true)
+        expect(game.engine.skipStack).toBe(1)
+        expect(game.engine.turnState).toBe('STACKING_SKIP')
+    })
 })
 
 describe('DRAW (single-card house rule)', () => {

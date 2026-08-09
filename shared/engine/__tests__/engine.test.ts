@@ -429,6 +429,15 @@ describe('canChainCards', () => {
         expect(canChainCards([red5, da], red5, 'red', 0)).toBe(false)
     })
 
+    it('never mixes skip and reverse in one chain — different types, even in 2p', () => {
+        const redSkip = card('c-rs', 'red', 'skip')
+        const blueReverse = card('c-br', 'blue', 'reverse')
+        // Skip-leading chain with a reverse appended.
+        expect(canChainCards([redSkip, blueReverse], redSkip, 'red', 0)).toBe(false)
+        // Reverse-leading chain with a skip appended.
+        expect(canChainCards([blueReverse, redSkip], blueReverse, 'blue', 0)).toBe(false)
+    })
+
     it('rejects a first card that is not playable on the pile', () => {
         const blue3 = card('c-b3', 'blue', 'number', 3)
         expect(canChainCards([blue3, blue3], red5, 'red', 0)).toBe(false)
