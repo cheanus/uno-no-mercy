@@ -3,10 +3,9 @@ import { ref, computed, watch } from 'vue'
 import type { Card, Player, GameState, TurnState, CardColor } from '../types/card'
 import * as engine from '@engine'
 import type { EngineEvent, EngineState } from '@engine'
-import { canPlayCard, getDrawValue, getWildCardColor, generateFullDeck, shuffleDeck, DEFAULT_STACKING_MODE } from '@engine'
+import { canPlayCard, getDrawValue, getWildCardColor, generateFullDeck, shuffleDeck } from '@engine'
 import { seededRng } from '../utils/seededRng'
 import { markDailyDone } from '../utils/dailyChallenge'
-import type { StackingMode } from '@engine'
 import { soundEffects } from '../composables/useSoundEffects'
 import { supabase } from '../lib/supabase'
 import { track } from '../utils/analytics'
@@ -58,15 +57,15 @@ export const useGameStore = defineStore('game', () => {
     // For draw-until-playable wild card color selection
     const pendingDrawnWildCard = ref<Card | null>(null)
 
-    // For Discard All top card selection
-    const pendingDiscardAllCards = ref<Card[]>([])
+    // A just-drawn playable (non-wild) card: the human decides whether to play
+    // it (only that card) or pass. Cleared on either choice or a snapshot.
+    const pendingDrawnPlayCard = ref<Card | null>(null)
 
     const winnerId = ref<string | null>(null)
     const swapInitiatorId = ref<string | null>(null)
     // House rules: skips stacked against the next player (STACKING_SKIP), and
     // the player who initiated a Color Roulette (they draw until a match).
     const skipStack = ref(0)
-    const rouletteInitiatorId = ref<string | null>(null)
     const hasCalledUno = ref<Record<string, boolean>>({})
     // A player who hit 1 card without calling UNO — catchable until the window
     // closes. If it's a bot, the human gets a CAUGHT button; if it's the human,
@@ -93,19 +92,10 @@ export const useGameStore = defineStore('game', () => {
     const lastPlay = ref<{ playerId: string; card: Card; n: number } | null>(null)
     let playCounter = 0
 
-    // Stacking mode - persists in localStorage so the user keeps their pick across sessions
-    function loadStackingMode(): StackingMode {
-        try {
-            const v = localStorage.getItem('uno_stacking_mode')
-            if (v === 'official' || v === 'house' || v === 'casual') return v
-        } catch { /* localStorage unavailable */ }
-        return DEFAULT_STACKING_MODE
-    }
-    const stackingMode = ref<StackingMode>(loadStackingMode())
-    function setStackingMode(m: StackingMode) {
-        stackingMode.value = m
-        try { localStorage.setItem('uno_stacking_mode', m) } catch { /* noop */ }
-    }
+    // Engine's single official stack rule; the bridge state still declares it
+    // (canPlayCard keeps a deprecated placeholder param), so it lives here as
+    // a constant — never surfaced to UI or config. v2 removed the modes.
+    const stackingMode = ref<'official'>('official')
 
     // --- Per-player stat tracking (keyed by player id) ---
     const gameStartTime = ref<number>(0)
@@ -158,10 +148,8 @@ export const useGameStore = defineStore('game', () => {
         get gameState() { return gameState.value }, set gameState(v) { gameState.value = v },
         get winnerId() { return winnerId.value }, set winnerId(v) { winnerId.value = v },
         get rouletteTargetColor() { return rouletteTargetColor.value }, set rouletteTargetColor(v) { rouletteTargetColor.value = v },
-        get pendingDiscardAllCards() { return pendingDiscardAllCards.value }, set pendingDiscardAllCards(v) { pendingDiscardAllCards.value = v },
         get swapInitiatorId() { return swapInitiatorId.value }, set swapInitiatorId(v) { swapInitiatorId.value = v },
         get skipStack() { return skipStack.value }, set skipStack(v) { skipStack.value = v },
-        get rouletteInitiatorId() { return rouletteInitiatorId.value }, set rouletteInitiatorId(v) { rouletteInitiatorId.value = v },
         get hasCalledUno() { return hasCalledUno.value }, set hasCalledUno(v) { hasCalledUno.value = v },
         get stackingMode() { return stackingMode.value }, set stackingMode(v) { stackingMode.value = v },
     }
@@ -206,7 +194,6 @@ export const useGameStore = defineStore('game', () => {
                 }
                 case 'ELIMINATED':
                 case 'GAME_OVER':
-                case 'CHOOSE_DISCARD_ALL_TOP':
                     // State carries these; the gameState watcher handles logging.
                     break
             }
@@ -227,14 +214,13 @@ export const useGameStore = defineStore('game', () => {
     let hostRng: () => number = Math.random
     let dailyDate: string | null = null
 
-    function initializeGame(playerNames: string[], mode?: StackingMode, opts?: { dailySeed?: string }) {
+    function initializeGame(playerNames: string[], opts?: { dailySeed?: string }) {
         dailyDate = opts?.dailySeed ?? null
         hostRng = dailyDate ? seededRng(`uno-daily-${dailyDate}`) : Math.random
         dealGeneration++
         closeCatchWindow()
-        if (mode) setStackingMode(mode)
         spStartedAt = Date.now()
-        track('sp_game_started', { rules: stackingMode.value })
+        track('sp_game_started')
         players.value = playerNames.map((name, index) => ({
             id: `p-${index}`,
             name,
@@ -265,10 +251,9 @@ export const useGameStore = defineStore('game', () => {
         suppressDiscardSlam.value = false
         pendingDealCard.value = null
         pendingDrawnWildCard.value = null
-        pendingDiscardAllCards.value = []
+        pendingDrawnPlayCard.value = null
         swapInitiatorId.value = null
         skipStack.value = 0
-        rouletteInitiatorId.value = null
         gameStartTime.value = Date.now()
 
         // Initialize per-player stats
@@ -413,17 +398,8 @@ export const useGameStore = defineStore('game', () => {
         const player = players.value.find(p => p.id === playerId)
         if (!player) return
 
-        // Host policy: a bot facing a multi-match Discard All picks its top
-        // card at random; a human gets the picker (engine enters that state).
-        let discardAllTopPickId: string | undefined
-        if (card.type === 'discardAll' && player.isBot) {
-            const matches = player.hand.filter(c => c.color === card.color)
-            if (matches.length > 1) {
-                discardAllTopPickId = matches[Math.floor(hostRng() * matches.length)]!.id
-            }
-        }
-
-        const res = engine.playCard(engineState, playerId, card.id, { selectedColor, discardAllTopPickId, rng: hostRng })
+        // v2: Discard All resolves synchronously — no top-card pick ever.
+        const res = engine.playCard(engineState, playerId, card.id, { selectedColor, rng: hostRng })
         if (!res.ok) return
 
         // Apply events before setting lastPlay: its watcher is flush:'sync'
@@ -514,32 +490,54 @@ export const useGameStore = defineStore('game', () => {
             // but a reshuffle can run the pile dry) — pass the turn.
             if (!topCard.value) { advanceTurn(); return }
 
-            if (canPlayCard(card, topCard.value, currentColor.value, 0, stackingMode.value)) {
-                // Playable! Rule: "then immediately play it" (single play).
-                setTimeout(() => {
-                    // Re-check after the pause — the human may have seen the
-                    // game end (e.g. a mercy elimination elsewhere).
-                    if (p?.isEliminated || gameState.value === 'GAME_OVER') {
-                        if (gameState.value !== 'GAME_OVER') advanceTurn()
-                        return
-                    }
-                    if (card.color === 'wild' && !p.isBot) {
-                        // Human player needs to pick a color - show modal
+            if (canPlayCard(card, topCard.value, currentColor.value, 0)) {
+                if (card.color === 'wild') {
+                    // Wilds still need the color choice — modal for the human,
+                    // then an immediate single play.
+                    if (!p.isBot) {
                         pendingDrawnWildCard.value = card
                         turnState.value = 'CHOOSING_DRAWN_WILD_COLOR'
                         return
                     }
                     let colorToPick: CardColor | undefined
-                    if (card.color === 'wild') {
-                        colorToPick = chooseBotColor(p)
-                    }
+                    colorToPick = chooseBotColor(p)
                     playerActionPlayCard(card, colorToPick)
-                }, TIMINGS.drawnPlayableAutoPlay)
+                    return
+                }
+                if (p.isBot) {
+                    // Bots always take the play (single card, never chained).
+                    setTimeout(() => {
+                        if (p?.isEliminated || gameState.value === 'GAME_OVER') {
+                            if (gameState.value !== 'GAME_OVER') advanceTurn()
+                            return
+                        }
+                        playerActionPlayCard(card)
+                    }, TIMINGS.drawnPlayableAutoPlay)
+                    return
+                }
+                // Human gets to decide: play just this card or pass.
+                pendingDrawnPlayCard.value = card
             } else {
                 // Not playable — turn passes.
                 advanceTurn()
             }
         }
+    }
+
+    // House rule: a drawn playable (non-wild) card may be played — only that
+    // card, never chained with the hand.
+    function playDrawnCard() {
+        const card = pendingDrawnPlayCard.value
+        if (!card) return
+        pendingDrawnPlayCard.value = null
+        playerActionPlayCard(card)
+    }
+
+    // Or passed: the turn simply moves on.
+    function passDrawnCard() {
+        if (!pendingDrawnPlayCard.value) return
+        pendingDrawnPlayCard.value = null
+        advanceTurn()
     }
 
     // Execute Roulette Draw Logic — the engine does one draw per step, the
@@ -616,10 +614,9 @@ export const useGameStore = defineStore('game', () => {
     }
 
     // House rule: play several chainable cards as one action via the engine.
-    // Mirrors playCard — guard, events, stats, lastPlay, and sounds — but the
-    // chain has no flying clone, so the discard slam stays on for CardPile.
+    // A freshly drawn card is never chainable — declined while pending.
     function playerActionMultiPlay(cards: Card[], topCardId: string, selectedColor?: CardColor) {
-        if (!currentPlayer.value) return
+        if (!currentPlayer.value || pendingDrawnPlayCard.value) return
         actionInProgress.value = true
         const res = engine.playCards(
             engineState, currentPlayer.value.id, cards.map(c => c.id), topCardId,
@@ -675,7 +672,7 @@ export const useGameStore = defineStore('game', () => {
             const top = topCard.value
             if (!top) return
             const playableSkips = bot.hand.filter(c =>
-                c.type === 'skip' && canPlayCard(c, top, currentColor.value, 0, stackingMode.value)
+                c.type === 'skip' && canPlayCard(c, top, currentColor.value, 0)
             )
             if (playableSkips.length > 0) playerActionPlayCard(playableSkips[0]!)
             else acceptSkipStackStore()
@@ -688,7 +685,7 @@ export const useGameStore = defineStore('game', () => {
         if (!top) return
 
         const playableCards = bot.hand.filter(c =>
-            canPlayCard(c, top, currentColor.value, drawStack.value, stackingMode.value)
+            canPlayCard(c, top, currentColor.value, drawStack.value)
         )
 
         if (playableCards.length > 0) {
@@ -745,17 +742,9 @@ export const useGameStore = defineStore('game', () => {
                 if (gameState.value !== 'PLAYING') return
                 if (currentPlayerIndex.value !== players.value.indexOf(player) &&
                     turnState.value !== 'ROULETTE_DRAWING' &&
-                    turnState.value !== 'CHOOSING_ROULETTE_COLOR' &&
-                    turnState.value !== 'CHOOSING_DISCARD_ALL_TOP') return
+                    turnState.value !== 'CHOOSING_ROULETTE_COLOR') return
 
-                if (turnState.value === 'CHOOSING_DISCARD_ALL_TOP') {
-                    // Bot auto-selects a random top card
-                    const cards = pendingDiscardAllCards.value
-                    if (cards.length > 0) {
-                        const pick = cards[Math.floor(hostRng() * cards.length)]!
-                        selectDiscardAllTop(pick.id)
-                    }
-                } else if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP') {
+                if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP') {
                     executeBotSwap()
                 } else if (turnState.value === 'ROULETTE_DRAWING') {
                     executeRouletteDraw()
@@ -779,7 +768,6 @@ export const useGameStore = defineStore('game', () => {
             track('sp_game_finished', {
                 result: human && winnerId.value === human.id ? 'won' : 'lost',
                 duration_seconds: spStartedAt ? Math.round((Date.now() - spStartedAt) / 1000) : undefined,
-                rules: stackingMode.value,
             })
             if (dailyDate) {
                 const humanStats = human ? playerStats.value[human.id] : null
@@ -843,12 +831,11 @@ export const useGameStore = defineStore('game', () => {
         currentColor,
         winnerId,
         skipStack,
-        rouletteInitiatorId,
         currentPlayer,
         topCard,
         rouletteTargetColor,
         pendingDrawnWildCard,
-        pendingDiscardAllCards,
+        pendingDrawnPlayCard,
         showUnoButton,
         catchableId,
         catchNoUno,
@@ -856,9 +843,7 @@ export const useGameStore = defineStore('game', () => {
         actionInProgress,
         suppressDiscardSlam,
         lastPlay,
-        stackingMode,
         playerStats,
-        setStackingMode,
         initializeGame,
         drawCardFromDeck,
         drawCardToHand,
@@ -866,6 +851,8 @@ export const useGameStore = defineStore('game', () => {
         applyCardEffect,
         rotateHands,
         drawCardsForCurrentPlayer,
+        playDrawnCard,
+        passDrawnCard,
         swapHands,
         skipSwap,
         playerActionPlayCard,
@@ -874,7 +861,6 @@ export const useGameStore = defineStore('game', () => {
         executeRouletteDraw,
         setRouletteColor,
         playDrawnWildCard,
-        selectDiscardAllTop,
         callUno,
         isDealing,
         pendingDealCard,
@@ -895,10 +881,5 @@ export const useGameStore = defineStore('game', () => {
         pendingDrawnWildCard.value = null
         turnState.value = 'WAITING_FOR_ACTION'
         playerActionPlayCard(card, color)
-    }
-
-    function selectDiscardAllTop(topCardId: string) {
-        const ev = engine.selectDiscardAllTop(engineState, topCardId, hostRng)
-        applyEvents(ev)
     }
 })

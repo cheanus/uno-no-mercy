@@ -86,9 +86,8 @@ function playingView(overrides: Partial<PersonalView> = {}): PersonalView {
         deckCount: 100,
         discardCount: 12,
         rouletteTargetColor: null,
-        pendingDiscardAllCards: null,
+        pendingDrawnPlayableCard: null,
         pendingDrawnWildCard: null,
-        stackingMode: 'official',
         winnerId: null,
         ...overrides,
     }
@@ -262,7 +261,7 @@ describe('analytics events', () => {
         // STARTED arms the tracker; the playing snapshot fires it with real data.
         ws.receive({ t: 'event', seq: 1, ev: { t: 'STARTED' } })
         ws.receive({ t: 'snapshot', seq: 1, game: playingView() })
-        expect(track).toHaveBeenCalledWith('mp_game_started', { players: 2, rules: 'official', rematch: false })
+        expect(track).toHaveBeenCalledWith('mp_game_started', { players: 2, rematch: false })
 
         ws.receive({ t: 'event', seq: 2, ev: { t: 'GAME_OVER', winnerId: 'me' } })
         expect(track).toHaveBeenCalledWith('mp_game_finished', expect.objectContaining({ result: 'won', players: 2 }))
@@ -399,7 +398,7 @@ describe('join failures are tracked from every connect entry point', () => {
     it('tracks a host who cannot reach the room they just created', async () => {
         vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ code: 'NEWRM1' }) }))
         const mp = useMultiplayerStore()
-        const creating = mp.createGame('official')
+        const creating = mp.createGame()
         const ws = await firstSocket()
         ws.fail(1006)
 
@@ -413,7 +412,7 @@ describe('join failures are tracked from every connect entry point', () => {
                 ? { ok: true, json: async () => [] }
                 : { ok: true, json: async () => ({ code: 'QMRM01' }) })
         const mp = useMultiplayerStore()
-        const matching = mp.quickMatch('official')
+        const matching = mp.quickMatch()
         const ws = await firstSocket()
         ws.fail(1006)
 
@@ -504,14 +503,14 @@ describe('elimination and spectating', () => {
         ws.receive({ t: 'event', seq: 9, ev: { t: 'STARTED' } })
         expect(mp.selfEliminated).toBeNull()
         expect(mp.myPlacement).toBeNull()
-        expect(track).toHaveBeenCalledWith('mp_spectate_rematch_joined', expect.anything())
+        expect(track).toHaveBeenCalledWith('mp_spectate_rematch_joined')
     })
 
     it('a fresh game never counts a spectate rejoin', async () => {
         const mp = useMultiplayerStore()
         const ws = await joinRoom(mp)
         ws.receive({ t: 'event', seq: 9, ev: { t: 'STARTED' } })
-        expect(track).not.toHaveBeenCalledWith('mp_spectate_rematch_joined', expect.anything())
+        expect(track).not.toHaveBeenCalledWith('mp_spectate_rematch_joined')
     })
 })
 

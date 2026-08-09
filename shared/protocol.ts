@@ -1,4 +1,4 @@
-import type { Card, CardColor, StackingMode, TurnState } from './engine'
+import type { Card, CardColor, TurnState } from './engine'
 
 export interface PresencePlayer {
     userId: string
@@ -15,7 +15,7 @@ export type IntentAction =
     | { kind: 'MULTI_PLAY_CARD'; cardIds: string[]; topCardId: string; chosenColor?: CardColor }
     | { kind: 'DRAW' }
     | { kind: 'ACCEPT_SKIP_STACK' }
-    | { kind: 'PICK_DISCARD_ALL_TOP'; cardId: string }
+    | { kind: 'PASS_TURN' }
     | { kind: 'CHOOSE_DRAWN_WILD_COLOR'; color: CardColor }
     | { kind: 'SET_ROULETTE_COLOR'; color: CardColor }
     | { kind: 'SWAP_HANDS'; targetUserId: string }
@@ -29,7 +29,7 @@ export type ClientMsg =
     | { t: 'leave' }
     | { t: 'rename'; name: string }
     | { t: 'kick'; userId: string }
-    | { t: 'start'; stackingMode?: StackingMode }
+    | { t: 'start' }
     | { t: 'voice-join' }
     | { t: 'intent'; id: string; action: IntentAction }
 
@@ -83,11 +83,10 @@ export interface PersonalView {
     deckCount: number
     discardCount: number
     rouletteTargetColor: CardColor | null
-    /** Only present for the player who must pick a Discard All top card. */
-    pendingDiscardAllCards: Card[] | null
+    /** Only present for the player who drew a playable non-wild they may play or pass. */
+    pendingDrawnPlayableCard: Card | null
     /** Only present for the player who drew a playable wild. */
     pendingDrawnWildCard: Card | null
-    stackingMode: StackingMode
     winnerId: string | null
 }
 

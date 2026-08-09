@@ -69,7 +69,7 @@ describe('initializeGame', () => {
         store.actionInProgress = true
         store.suppressDiscardSlam = true
         store.pendingDealCard = { playerId: 'p-0', card: red5 }
-        store.pendingDiscardAllCards = [red5]
+        store.pendingDrawnPlayCard = red5
         store.pendingDrawnWildCard = red5
 
         store.initializeGame(['You', 'Bot'])
@@ -77,7 +77,7 @@ describe('initializeGame', () => {
         expect(store.actionInProgress).toBe(false)
         expect(store.suppressDiscardSlam).toBe(false)
         expect(store.pendingDealCard).toBeNull()
-        expect(store.pendingDiscardAllCards).toEqual([])
+        expect(store.pendingDrawnPlayCard).toBeNull()
         expect(store.pendingDrawnWildCard).toBeNull()
     })
 })
@@ -187,7 +187,7 @@ describe('single-player rule fixes', () => {
         expect(store.players[2]!.hand.map(c => c.id)).toEqual(['c-a'])
     })
 
-    it('applies the top card effect on an auto (single-match) DiscardAll', () => {
+    it('dumps same-color hand cards and keeps the Discard All on top', () => {
         vi.useFakeTimers()
         const store = useGameStore()
         const discallRed: Card = { id: 'c-da', color: 'red', type: 'discardAll' }
@@ -207,10 +207,11 @@ describe('single-player rule fixes', () => {
 
         store.playCard('p-0', discallRed)
 
-        // The single matching red card (reverse) became the top and its effect
-        // fired — a 3-player reverse flips direction. Pre-fix it was dropped.
-        expect(store.direction).toBe(-1)
-        // Both red cards were dumped; only the non-matching blue card remains.
+        // v2: no top-card pick — the discardAll itself stays on top, so the
+        // red reverse is dumped but its effect never fires.
+        expect(store.direction).toBe(1)
+        expect(store.discardPile[store.discardPile.length - 1]).toEqual(discallRed)
+        // Both red cards are gone; only the non-matching blue card remains.
         expect(store.players[0]!.hand.map(c => c.id)).toEqual(['c-b3'])
     })
 })
@@ -241,7 +242,7 @@ describe('daily challenge seeding', () => {
     function deckIds(seed?: string): string[] {
         setActivePinia(createPinia())
         const store = useGameStore()
-        store.initializeGame(['You', 'Terminator'], 'official', seed ? { dailySeed: seed } : undefined)
+        store.initializeGame(['You', 'Terminator'], seed ? { dailySeed: seed } : undefined)
         return store.deck.map(c => c.id)
     }
 

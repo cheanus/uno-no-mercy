@@ -77,7 +77,6 @@ export function eliminatePlayer(s: EngineState, playerId: string, ev: EngineEven
     if (s.gameState === 'PLAYING' && hadTurn) {
         s.turnState = 'WAITING_FOR_ACTION'
         s.drawStack = 0
-        s.pendingDiscardAllCards = []
         advanceTurn(s, ev)
     }
     return true
@@ -130,8 +129,6 @@ export function advanceTurn(s: EngineState, ev: EngineEvent[]): void {
 
 export interface PlayCardOpts {
     selectedColor?: CardColor
-    /** Which card goes on top of a multi-match Discard All — host policy (e.g. bot picks). Absent → picker state. */
-    discardAllTopPickId?: string
     rng?: Rng
 }
 
@@ -174,14 +171,22 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
         ? player.hand.filter(c => c.color === card.color).length
         : 0
 
-    applyCardEffect(s, card, ev, opts)
+    applyCardEffect(s, card, ev)
 
-    // DiscardAll fully owns its own resolution (discard + top-card effect +
-    // win/advance) inside applyCardEffect. Bail so the generic post-play logic
-    // below doesn't double-process it — but ONLY when it actually had matches.
-    // With zero matches it resolved nothing, so falling through is what keeps
-    // the turn from stranding and still lets it count as a winning last card.
-    if (card.type === 'discardAll' && discardAllMatches > 0) return { ok: true, events: ev }
+    // Discard All: resolution owns the bulk discard. A dump that empties the
+    // hand wins right there (no UNO call expected for a pseudo-play dump);
+    // otherwise the turn advances normally.
+    if (card.type === 'discardAll' && discardAllMatches > 0) {
+        if (player.hand.length === 0) {
+            endGame(s, player.id, ev)
+            return { ok: true, events: ev }
+        }
+        if (player.hand.length === 1 && !s.hasCalledUno[player.id]) {
+            ev.push({ t: 'AT_ONE_UNCALLED', playerId: player.id })
+        }
+        advanceTurn(s, ev)
+        return { ok: true, events: ev }
+    }
 
     // Win / UNO-penalty checks run for EVERY card type, roulette included.
     if (player.hand.length === 0) {
@@ -296,10 +301,10 @@ export function playCards(
             retainTurn = true
             break
         case 'discardAll':
-            handleDiscardAll(s, chainTop, ev, opts)
+            // Unchainable (canChainCards rejects it), kept defensively.
+            handleDiscardAll(s, chainTop)
             break
         case 'wildColorRoulette':
-            s.rouletteInitiatorId = currentPlayer(s)?.id ?? null
             s.turnState = 'CHOOSING_ROULETTE_COLOR'
             advanceTurn(s, ev)
             effectAdvanced = true
@@ -319,10 +324,12 @@ export function playCards(
             }
             break
         case 'wildReverseDraw4':
-            // Reverse parity + summed draw. In 2p the player faces the stack.
+            // Reverse parity + summed draw. In 2p the player faces the stack
+            // only on an ODD chain (direction flipped); an even chain returns
+            // the direction, so the opponent faces the draw.
             if (n % 2 === 1) s.direction = s.direction === 1 ? -1 : 1
             s.drawStack += n * 4
-            if (s.players.length === 2) selfTarget = true
+            if (s.players.length === 2 && n % 2 === 1) selfTarget = true
             break
         default: {
             // Colored draw cards and plain-number chains: sum the draw, and let
@@ -334,8 +341,19 @@ export function playCards(
     }
 
     // DiscardAll fully owns its resolution once it had matches (mirror playCard).
-    // DiscardAll fully owns its resolution once it had matches (mirror playCard).
-    if (chainTop.type === 'discardAll' && discardAllMatches > 0) return { ok: true, events: ev }
+    // DiscardAll is unchainable (canChainCards rejects it) — defensive. If it
+    // reached here, resolve the batch like a single play.
+    if (chainTop.type === 'discardAll' && discardAllMatches > 0) {
+        if (player.hand.length === 0) {
+            endGame(s, player.id, ev)
+            return { ok: true, events: ev }
+        }
+        if (player.hand.length === 1 && !s.hasCalledUno[player.id]) {
+            ev.push({ t: 'AT_ONE_UNCALLED', playerId: player.id })
+        }
+        advanceTurn(s, ev)
+        return { ok: true, events: ev }
+    }
 
     // Win / UNO-penalty checks run for every chain.
     if (player.hand.length === 0) {
@@ -368,7 +386,7 @@ export function playCards(
     return { ok: true, events: ev }
 }
 
-export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[], opts: PlayCardOpts = {}): void {
+export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[]): void {
     // Apply draw stack (except roulette)
     const drawVal = getDrawValue(card)
     if (drawVal > 0 && card.type !== 'wildColorRoulette') {
@@ -406,12 +424,11 @@ export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[], o
             // Play again — the caller handles turn retention.
             return
         case 'wildColorRoulette':
-            s.rouletteInitiatorId = currentPlayer(s)?.id ?? null
             s.turnState = 'CHOOSING_ROULETTE_COLOR'
             advanceTurn(s, ev)
             return
         case 'discardAll':
-            handleDiscardAll(s, card, ev, opts)
+            handleDiscardAll(s, card)
             return
         default:
             return
@@ -432,84 +449,24 @@ function handleReverse(s: EngineState, card: Card, ev: EngineEvent[]): void {
     }
 }
 
-function handleDiscardAll(s: EngineState, card: Card, ev: EngineEvent[], opts: PlayCardOpts): void {
+function handleDiscardAll(s: EngineState, card: Card): void {
     const player = currentPlayer(s)
     if (!player) return
 
     const toDiscard = player.hand.filter(c => c.color === card.color)
     if (toDiscard.length === 0) return
 
-    // No choice to make (single match) or the host already picked (bot policy):
-    // resolve through the SAME path as the picker so the top card's effect fires.
-    if (toDiscard.length === 1 || opts.discardAllTopPickId) {
-        const topChoice = toDiscard.length === 1
-            ? toDiscard[0]!
-            : (toDiscard.find(c => c.id === opts.discardAllTopPickId) ?? toDiscard[0]!)
-        s.pendingDiscardAllCards = toDiscard
-        s.turnState = 'CHOOSING_DISCARD_ALL_TOP'
-        resolveDiscardAllTop(s, toDiscard, topChoice, ev, opts.rng ?? Math.random)
-        return
-    }
-
-    // 2+ matches and no pick: enter picker state, host shows the chooser.
-    s.pendingDiscardAllCards = toDiscard
-    s.turnState = 'CHOOSING_DISCARD_ALL_TOP'
-    ev.push({ t: 'CHOOSE_DISCARD_ALL_TOP', playerId: player.id })
-}
-
-function executeDiscardAll(s: EngineState, cards: Card[], top: Card): void {
-    const player = currentPlayer(s)
-    if (!player) return
-
-    // Discard all except the chosen top card first, then top card last
-    const others = cards.filter(c => c.id !== top.id)
-    for (const c of [...others, top]) {
+    // The Discard All card itself stays on top: colour-matching hand cards go
+    // under it, and the next player plays onto the Discard All's own colour.
+    const played = s.discardPile.pop()
+    for (const c of toDiscard) {
         const idx = player.hand.findIndex(h => h.id === c.id)
         if (idx > -1) {
             player.hand.splice(idx, 1)
             s.discardPile.push(c)
         }
     }
-}
-
-/** Sole resolver for a Discard All — the picker and the auto paths both land here. */
-export function resolveDiscardAllTop(s: EngineState, cards: Card[], top: Card, ev: EngineEvent[], rng: Rng = Math.random): void {
-    executeDiscardAll(s, cards, top)
-    s.pendingDiscardAllCards = []
-    s.turnState = 'WAITING_FOR_ACTION'
-
-    const player = currentPlayer(s)
-
-    // Bulk discard emptied the hand → win (no UNO call expected for a dump).
-    if (player && player.hand.length === 0) {
-        endGame(s, player.id, ev)
-        return
-    }
-
-    // Apply the chosen TOP card's effect, exactly as if it had just been played.
-    applyCardEffect(s, top, ev, { rng })
-
-    if (player && player.hand.length === 1 && !s.hasCalledUno[player.id]) {
-        ev.push({ t: 'AT_ONE_UNCALLED', playerId: player.id })
-    }
-
-    // Mirror playCard's advance: Skip Everyone plays again; a swap/choosing
-    // state waits for input; otherwise pass the turn.
-    if (top.type === 'skipEveryone') {
-        ev.push({ t: 'PLAY_AGAIN' })
-    } else if (s.turnState === 'WAITING_FOR_ACTION') {
-        advanceTurn(s, ev)
-    }
-}
-
-export function selectDiscardAllTop(s: EngineState, topCardId: string, rng: Rng = Math.random): EngineEvent[] {
-    const ev: EngineEvent[] = []
-    if (s.turnState !== 'CHOOSING_DISCARD_ALL_TOP') return ev
-    const cards = s.pendingDiscardAllCards
-    const top = cards.find(c => c.id === topCardId)
-    if (!top) return ev
-    resolveDiscardAllTop(s, cards, top, ev, rng)
-    return ev
+    if (played) s.discardPile.push(played)
 }
 
 export function rotateActiveHands(s: EngineState): void {
@@ -554,10 +511,8 @@ export function setRouletteColor(s: EngineState, color: CardColor): boolean {
     if (s.turnState !== 'CHOOSING_ROULETTE_COLOR') return false
     s.rouletteTargetColor = color
     s.turnState = 'ROULETTE_DRAWING'
-    // House rule: the next player names the color, but the ORIGINAL player
-    // (the roulette initiator) draws until a match.
-    const initIdx = s.players.findIndex(p => p.id === s.rouletteInitiatorId)
-    if (initIdx !== -1) s.currentPlayerIndex = initIdx
+    // Standard No Mercy: the next player (already the current player after the
+    // roulette advance) names the color and then draws until a match.
     return true
 }
 
@@ -602,22 +557,24 @@ export function rouletteDrawStep(s: EngineState, ev: EngineEvent[], rng: Rng = M
 
 export function finishRouletteTurn(s: EngineState, ev: EngineEvent[]): void {
     s.rouletteTargetColor = null
-    s.rouletteInitiatorId = null
     s.turnState = 'WAITING_FOR_ACTION'
     if (s.gameState !== 'GAME_OVER') advanceTurn(s, ev)
 }
 
 /**
- * House rule: the player facing a skip stack ends the chain by taking the
- * skips. Advances the turn `skipStack` times and clears the stacking state.
+ * House rule: the player facing a skip stack accepts ONE skip token — they are
+ * skipped once and the remaining tokens pass to the next player, who may counter
+ * with their own skips or accept the next token. Tokens wrap past the last seat,
+ * so with an odd player count the original attacker can end up skipped too.
  * Returns false when not in a stacking-skip state.
  */
 export function acceptSkipStack(s: EngineState, ev: EngineEvent[]): boolean {
     if (s.turnState !== 'STACKING_SKIP') return false
-    const n = s.skipStack
-    s.skipStack = 0
-    s.turnState = 'WAITING_FOR_ACTION'
-    for (let i = 0; i < n; i++) advanceTurn(s, ev)
+    // Consume exactly one token: this player's turn is taken, the rest of the
+    // stack travels on (advanceTurn resets turnState, we restore the stack).
+    s.skipStack = Math.max(0, s.skipStack - 1)
+    advanceTurn(s, ev)
+    if (s.skipStack > 0) s.turnState = 'STACKING_SKIP'
     return true
 }
 

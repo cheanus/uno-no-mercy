@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as engine from '../../shared/engine'
-import type { Card, EngineState, StackingMode } from '../../shared/engine'
+import type { Card, EngineState } from '../../shared/engine'
 import type { GameRecord, SeatedPlayer } from './game'
 import { applyIntent, autoResolveAbsentTurn, startGame } from './game'
 
@@ -12,8 +12,8 @@ function seat(id: string): SeatedPlayer {
     return { userId: id, name: `P-${id}` }
 }
 
-function makeGame(players: SeatedPlayer[], stackingMode: StackingMode = 'official'): GameRecord {
-    return startGame(players, stackingMode).game
+function makeGame(players: SeatedPlayer[]): GameRecord {
+    return startGame(players).game
 }
 
 /**
@@ -82,7 +82,7 @@ describe('MULTI_PLAY_CARD', () => {
 })
 
 describe('ACCEPT_SKIP_STACK', () => {
-    it('accepts the stack, clears it, and reports skippedBy', () => {
+    it('accepts ONE skip token, reports it, and leaves the rest travelling', () => {
         const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
         rig(game, [card('r5', 'red', 'number', 5)], card('top-sk', 'red', 'skip'), 'red',
             [], { turnState: 'STACKING_SKIP', skipStack: 2 })
@@ -90,10 +90,10 @@ describe('ACCEPT_SKIP_STACK', () => {
         const res = applyIntent(game, 'p-0', { kind: 'ACCEPT_SKIP_STACK' })
 
         expect(res.ok).toBe(true)
-        expect(res.events.some(e => e.t === 'SKIP_STACK_ACCEPTED' && e.skippedBy === 2)).toBe(true)
-        expect(game.engine.skipStack).toBe(0)
-        expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
-        expect(game.engine.currentPlayerIndex).toBe(2)
+        expect(res.events.some(e => e.t === 'SKIP_STACK_ACCEPTED' && e.skippedBy === 1)).toBe(true)
+        expect(game.engine.skipStack).toBe(1)
+        expect(game.engine.turnState).toBe('STACKING_SKIP')
+        expect(game.engine.currentPlayerIndex).toBe(1)
     })
 
     it('rejects when not facing a stack', () => {
@@ -147,7 +147,7 @@ describe('DRAW (single-card house rule)', () => {
         expect(game.engine.currentPlayerIndex).toBe(1)
     })
 
-    it('auto-plays a playable draw and passes the turn', () => {
+    it('parks a playable non-wild draw for the owner to play or pass', () => {
         const game = makeGame([seat('p-0'), seat('p-1')])
         const r5 = card('r5', 'red', 'number', 5)
         rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-r6', 'red', 'number', 6)])
@@ -155,14 +155,77 @@ describe('DRAW (single-card house rule)', () => {
         const res = applyIntent(game, 'p-0', { kind: 'DRAW' })
 
         expect(res.ok).toBe(true)
+        // The card stays in hand, NO auto-play: the owner decides.
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5', 'd-r6'])
+        expect(game.pendingDrawnPlayableCardId).toBe('d-r6')
+        expect(game.engine.currentPlayerIndex).toBe(0)
+    })
+
+    it('PLAY_CARD of the parked drawn card works; of a hand card is rejected', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-r6', 'red', 'number', 6)])
+        applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        const wrong = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'r5' })
+        expect(wrong.ok).toBe(false)
+
+        const right = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'd-r6' })
+        expect(right.ok).toBe(true)
         expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5'])
         expect(engine.topCard(game.engine)!.id).toBe('d-r6')
         expect(game.engine.currentPlayerIndex).toBe(1)
     })
+
+    it('PASS_TURN declines the parked draw and moves on', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-r6', 'red', 'number', 6)])
+        applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PASS_TURN' })
+
+        expect(res.ok).toBe(true)
+        expect(game.pendingDrawnPlayableCardId).toBeNull()
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5', 'd-r6'])
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+
+    it('rejects PASS_TURN when nothing is parked', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PASS_TURN' })
+
+        expect(res.ok).toBe(false)
+    })
+
+    it('rejects MULTI_PLAY_CARD while a drawn card is parked (never chained)', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-r6', 'red', 'number', 6)])
+        applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        const res = applyIntent(game, 'p-0', { kind: 'MULTI_PLAY_CARD', cardIds: ['r5', 'd-r6'], topCardId: 'd-r6' })
+
+        expect(res.ok).toBe(false)
+    })
+
+    it('a playable wild draw parks in the color-choice state', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-w6', 'wild', 'draw6')])
+
+        const res = applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        expect(res.ok).toBe(true)
+        expect(game.pendingDrawnWildCardId).toBe('d-w6')
+        expect(game.engine.turnState).toBe('CHOOSING_DRAWN_WILD_COLOR')
+    })
 })
 
 describe('autoResolveAbsentTurn', () => {
-    it('auto-accepts a pending skip stack for an absent player', () => {
+    it('auto-accepts one skip token for an absent player', () => {
         const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
         rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red',
             [], { turnState: 'STACKING_SKIP', skipStack: 1 })
@@ -173,6 +236,19 @@ describe('autoResolveAbsentTurn', () => {
         expect(events.some(e => e.t === 'SKIP_STACK_ACCEPTED' && e.skippedBy === 1)).toBe(true)
         expect(game.engine.skipStack).toBe(0)
         expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+
+    it('passes a parked drawn playable card instead of auto-playing it', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red',
+            [card('d-r6', 'red', 'number', 6)])
+        applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        const events = autoResolveAbsentTurn(game, 'p-0')
+
+        expect(events.some(e => e.t === 'TURN_AUTO_RESOLVED')).toBe(true)
+        expect(game.pendingDrawnPlayableCardId).toBeNull()
         expect(game.engine.currentPlayerIndex).toBe(1)
     })
 })

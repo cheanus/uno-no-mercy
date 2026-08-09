@@ -36,12 +36,7 @@ export function generateFullDeck(): Card[] {
         }
     })
 
-    // Wild Cards: 4 plain wilds + special wilds
-    // Plain Wild cards (choose color, no penalty)
-    for (let i = 0; i < 4; i++) {
-        deck.push(createCard('wild', 'wild'))
-    }
-    // Special Wild cards: 4 of each type
+
     for (let i = 0; i < 4; i++) {
         deck.push(createCard('wild', 'wildReverseDraw4'))
         deck.push(createCard('wild', 'draw6'))

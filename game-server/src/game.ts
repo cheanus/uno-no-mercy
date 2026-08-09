@@ -25,8 +25,10 @@ export function emptyStats(): PlayerGameStats {
 
 export interface GameRecord {
     engine: EngineState
-    /** Card drawn via draw-until-playable that is a wild — waiting for its color. */
+    /** Card drawn via draw-one that is a wild — waiting for its color. */
     pendingDrawnWildCardId: string | null
+    /** Card drawn via draw-one that is playable — the owner may play it or pass. */
+    pendingDrawnPlayableCardId: string | null
     startedAt: number
     /** Per-player stats, persisted to game_results at game end. */
     stats?: Record<string, PlayerGameStats>
@@ -94,7 +96,7 @@ export interface IntentResult {
 }
 
 /** Deal and start a game for the seated players (roster join order = seats). */
-export function startGame(players: SeatedPlayer[], stackingMode: StackingMode): { game: GameRecord; events: GameEvent[] } {
+export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: GameEvent[] } {
     const s: EngineState = {
         players: players.map(p => ({ id: p.userId, name: p.name, hand: [], isEliminated: false, score: 0 })),
         deck: engine.shuffleDeck(engine.generateFullDeck()),
@@ -107,12 +109,9 @@ export function startGame(players: SeatedPlayer[], stackingMode: StackingMode): 
         gameState: 'PLAYING',
         winnerId: null,
         rouletteTargetColor: null,
-        rouletteInitiatorId: null,
         skipStack: 0,
-        pendingDiscardAllCards: [],
         swapInitiatorId: null,
         hasCalledUno: {},
-        stackingMode,
     }
 
     // Server-side deal: hands never leave this object except to their owner.
@@ -132,7 +131,7 @@ export function startGame(players: SeatedPlayer[], stackingMode: StackingMode): 
     }
 
     return {
-        game: { engine: s, pendingDrawnWildCardId: null, startedAt: Date.now(), stats, resultsLogged: false },
+        game: { engine: s, pendingDrawnWildCardId: null, pendingDrawnPlayableCardId: null, startedAt: Date.now(), stats, resultsLogged: false },
         events: [{ t: 'STARTED' }, ...translateEngineEvents(ev)],
     }
 }
@@ -162,6 +161,12 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             // In a skip stack the only cards that can answer are skips (single
             // or chained) — anything else must go through ACCEPT_SKIP_STACK.
             if (s.turnState === 'STACKING_SKIP' && card.type !== 'skip') return invalid
+            // After a draw-one, the only playable card is the one just drawn
+            // (play-or-pass): everything else is blocked until PASS_TURN.
+            if (game.pendingDrawnPlayableCardId) {
+                if (action.cardId !== game.pendingDrawnPlayableCardId) return invalid
+                game.pendingDrawnPlayableCardId = null
+            }
             const res = engine.playCard(s, userId, action.cardId, { selectedColor: action.chosenColor })
             if (!res.ok) return invalid
             return {
@@ -175,6 +180,8 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
 
         case 'MULTI_PLAY_CARD': {
             if (s.turnState !== 'WAITING_FOR_ACTION' && s.turnState !== 'STACKING_SKIP') return invalid
+            // A drawn card can never be part of a chain.
+            if (game.pendingDrawnPlayableCardId) return invalid
             const current = engine.currentPlayer(s)
             if (!current) return invalid
             const cards = action.cardIds
@@ -198,24 +205,24 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
         case 'ACCEPT_SKIP_STACK': {
             if (s.turnState !== 'STACKING_SKIP') return invalid
             const ev: EngineEvent[] = []
-            const n = s.skipStack
             if (!engine.acceptSkipStack(s, ev)) return invalid
             const events = translateEngineEvents(ev)
-            events.push({ t: 'SKIP_STACK_ACCEPTED', by: userId, skippedBy: n })
+            events.push({ t: 'SKIP_STACK_ACCEPTED', by: userId, skippedBy: 1 })
             return { ok: true, events }
+        }
+
+        case 'PASS_TURN': {
+            // Only meaningful after a drawn playable card the owner declines.
+            if (!game.pendingDrawnPlayableCardId) return invalid
+            const ev: EngineEvent[] = []
+            game.pendingDrawnPlayableCardId = null
+            engine.advanceTurn(s, ev)
+            return { ok: true, events: translateEngineEvents(ev) }
         }
 
         case 'DRAW': {
             if (s.turnState !== 'WAITING_FOR_ACTION') return invalid
             return resolveDraw(game, userId)
-        }
-
-        case 'PICK_DISCARD_ALL_TOP': {
-            if (s.turnState !== 'CHOOSING_DISCARD_ALL_TOP') return invalid
-            const before = s.pendingDiscardAllCards.length
-            const ev = engine.selectDiscardAllTop(s, action.cardId)
-            if (s.pendingDiscardAllCards.length === before && before > 0) return invalid
-            return { ok: true, events: translateEngineEvents(ev) }
         }
 
         case 'CHOOSE_DRAWN_WILD_COLOR': {
@@ -239,14 +246,14 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
         case 'SET_ROULETTE_COLOR': {
             if (!engine.setRouletteColor(s, action.color)) return invalid
             // Resolve the whole spin synchronously; clients pace the reveal
-            // from the per-draw events. The chooser (next player) already named
-            // the color; the draw-er is the roulette INITIATOR.
+            // from the per-draw events. The next player (current after the
+            // roulette advance) named the color and draws until a match.
             const ev: EngineEvent[] = []
             let outcome = engine.rouletteDrawStep(s, ev)
             while (outcome === 'continue') outcome = engine.rouletteDrawStep(s, ev)
-            // The match stays in the initiator's hand (last card drawn) — the
+            // The match stays in the drawer's hand (last card drawn) — the
             // discard top is still the roulette card itself.
-            const victim = s.players.find(p => p.id === s.rouletteInitiatorId)
+            const victim = engine.currentPlayer(s)
             const matchCard = outcome === 'match' && victim ? victim.hand[victim.hand.length - 1] : undefined
             if (outcome === 'match' || outcome === 'eliminated') {
                 engine.finishRouletteTurn(s, ev)
@@ -309,11 +316,11 @@ function resolveDraw(game: GameRecord, userId: string): IntentResult {
         return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
     }
 
-    // Draw ONE card (house rule — no draw-until-playable). If it happens to be
-    // playable on the current pile it MUST be played immediately, as a single
-    // card — never chained with the hand. A playable wild parks in
-    // CHOOSING_DRAWN_WILD_COLOR for the owner's color choice; otherwise the
-    // turn passes.
+    // Draw ONE card (house rule — no draw-until-playable). The owner may play
+    // it (only that card, never chained) or pass. A playable wild parks in
+    // CHOOSING_DRAWN_WILD_COLOR for the owner's color choice; a playable
+    // non-wild parks in pendingDrawnPlayableCardId until PLAY_CARD or
+    // PASS_TURN; otherwise the turn passes.
     const top = engine.topCard(s)
     if (!top) { engine.advanceTurn(s, ev); return { ok: true, events: [...events, ...translateEngineEvents(ev)] } }
     const card = engine.drawCardToHand(s, userId, ev)
@@ -321,20 +328,15 @@ function resolveDraw(game: GameRecord, userId: string): IntentResult {
     if (player.isEliminated || s.gameState === 'GAME_OVER') {
         return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
     }
-    if (engine.canPlayCard(card, top, s.currentColor, 0, s.stackingMode)) {
+    if (engine.canPlayCard(card, top, s.currentColor, 0)) {
         if (card.color === 'wild') {
             game.pendingDrawnWildCardId = card.id
             s.turnState = 'CHOOSING_DRAWN_WILD_COLOR'
             return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
         }
-        const res = engine.playCard(s, userId, card.id, {})
-        if (res.ok) {
-            events.push(...translateEngineEvents(ev))
-            ev.length = 0
-            events.push({ t: 'CARD_PLAYED', by: userId, card })
-            events.push(...translateEngineEvents(res.events))
-        }
-        return { ok: true, events }
+        // Playable non-wild: park it — the owner decides (play or pass).
+        game.pendingDrawnPlayableCardId = card.id
+        return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
     }
     engine.advanceTurn(s, ev)
     return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
@@ -357,6 +359,14 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
         const current = engine.currentPlayer(s)
         if (!current || current.id !== userId || current.isEliminated) break
         const hand = current.hand
+
+        if (game.pendingDrawnPlayableCardId) {
+            // Absent player draws but doesn't play on autopilot: pass.
+            const res = applyIntent(game, userId, { kind: 'PASS_TURN' })
+            out.push(...res.events)
+            if (!res.ok) break
+            continue
+        }
 
         if (s.turnState === 'STACKING_SKIP') {
             // An absent player has no preference — accept the skip stack.
@@ -393,12 +403,6 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
         }
         if (s.turnState === 'CHOOSING_PLAYER_TO_SWAP') {
             const res = applyIntent(game, userId, { kind: 'SKIP_SWAP' })
-            out.push(...res.events)
-            if (!res.ok) break
-            continue
-        }
-        if (s.turnState === 'CHOOSING_DISCARD_ALL_TOP' && s.pendingDiscardAllCards[0]) {
-            const res = applyIntent(game, userId, { kind: 'PICK_DISCARD_ALL_TOP', cardId: s.pendingDiscardAllCards[0].id })
             out.push(...res.events)
             if (!res.ok) break
             continue
@@ -500,7 +504,6 @@ function translateEngineEvents(ev: EngineEvent[]): GameEvent[] {
             case 'AT_ONE_UNCALLED': out.push({ t: 'AT_ONE', playerId: e.playerId }); break
             case 'TURN_ADVANCED':
             case 'PLAY_AGAIN':
-            case 'CHOOSE_DISCARD_ALL_TOP':
                 // Snapshots carry turn/picker state.
                 break
         }
@@ -553,9 +556,8 @@ export function personalView(
             deckCount: 0,
             discardCount: 0,
             rouletteTargetColor: null,
-            pendingDiscardAllCards: null,
+            pendingDrawnPlayableCard: null,
             pendingDrawnWildCard: null,
-            stackingMode: 'official',
             winnerId: null,
         }
     }
@@ -578,6 +580,9 @@ export function personalView(
     const pendingWild = game.pendingDrawnWildCardId && isChooser
         ? me?.hand.find(c => c.id === game.pendingDrawnWildCardId) ?? null
         : null
+    const pendingPlay = game.pendingDrawnPlayableCardId && isChooser
+        ? me?.hand.find(c => c.id === game.pendingDrawnPlayableCardId) ?? null
+        : null
 
     return {
         status: roomStatus,
@@ -595,9 +600,8 @@ export function personalView(
         deckCount: s.deck.length,
         discardCount: s.discardPile.length,
         rouletteTargetColor: s.rouletteTargetColor,
-        pendingDiscardAllCards: isChooser && s.turnState === 'CHOOSING_DISCARD_ALL_TOP' ? s.pendingDiscardAllCards : null,
+        pendingDrawnPlayableCard: pendingPlay,
         pendingDrawnWildCard: pendingWild,
-        stackingMode: s.stackingMode,
         winnerId: s.winnerId,
     }
 }

@@ -60,7 +60,6 @@
       :current-color="currentColor"
       :message="statusMessage"
       :message-style="statusMessageStyle"
-      :stacking-mode="mpStore.stackingMode"
       :turn-label="turnLabel"
       :turn-is-mine="isMyTurn"
       :action-text="actionFeed"
@@ -119,6 +118,13 @@
           CAUGHT! {{ caughtTarget.name }} forgot UNO
         </button>
       </Transition>
+      <!-- House rule: a just-drawn playable card — play it (only it) or pass. -->
+      <Transition name="catch-pop">
+        <div v-if="isMyTurn && mpStore.pendingDrawnPlayableCard" class="drawn-choice">
+          <button class="catch-btn" @click="handlePlayDrawn">PLAY IT</button>
+          <button class="pass-btn" @click="handlePassDrawn">PASS</button>
+        </div>
+      </Transition>
       <!-- House rule: facing a skip stack — take the skips and pass the turn. -->
       <Transition name="catch-pop">
         <button
@@ -170,14 +176,6 @@
       @select="handleSwapPlayer"
       @skip="mpStore.skipSwap()"
     />
-
-    <!-- Discard All Top Card Picker -->
-    <DiscardAllPickerModal
-      v-if="mpStore.pendingDiscardAllCards.length > 0"
-      :cards="mpStore.pendingDiscardAllCards"
-      @select="handleDiscardAllTopSelect"
-    />
-
 
     <!-- Realtime reconnect pill -->
     <Transition name="rt-pill">
@@ -275,7 +273,6 @@ import HandFan from './HandFan.vue'
 import OpponentChip from './OpponentChip.vue'
 import ColorPickerModal from './ColorPickerModal.vue'
 import PlayerSelectModal from './PlayerSelectModal.vue'
-import DiscardAllPickerModal from './DiscardAllPickerModal.vue'
 import GameBackground from './GameBackground.vue'
 import SurveillanceBar from './SurveillanceBar.vue'
 import SettingsButton from '../SettingsButton.vue'
@@ -456,22 +453,17 @@ const turnLabel = computed(() => {
   return name && name !== 'Unknown' ? `${name}'S TURN` : 'OPPONENT’S TURN'
 })
 
-// True when it's my normal turn and I genuinely have nothing to play, so the
-// only legal move is to draw — surfaced so the player isn't left wondering.
-const mustDraw = computed(() => {
-  if (!isMyTurn.value || turnState.value !== 'WAITING_FOR_ACTION') return false
-  if (drawStack.value > 0) return false
-  const top = topCard.value
-  if (!top) return false
-  return !myHand.value.some(c => canPlayCard(c, top, currentColor.value, 0, mpStore.stackingMode))
-})
-
 const statusMessage = computed(() => {
-  if (mustDraw.value) return 'NO PLAYABLE CARD — TAP THE DECK TO DRAW'
+  if (mpStore.pendingDrawnPlayableCard && isMyTurn.value) {
+    return 'DREW A PLAYABLE CARD — PLAY IT OR PASS'
+  }
+  if (isMyTurn.value && turnState.value === 'WAITING_FOR_ACTION') {
+    return 'YOUR TURN — PLAY OR TAP THE DECK TO DRAW'
+  }
   if (turnState.value === 'STACKING_SKIP') {
     return isMyTurn.value
       ? `SKIP STACK +${mpStore.skipStack} — PLAY SKIPS TO COUNTER OR ACCEPT`
-      : `OPPONENT FACES +${mpStore.skipStack} SKIP STACK`
+      : `OPPONENT FACES ${mpStore.skipStack} SKIP TOKEN(S)`
   }
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && isMyTurn.value) return 'SELECT PLAYER TO SWAP HANDS'
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && !isMyTurn.value) return 'OPPONENT IS CHOOSING SWAP TARGET...'
@@ -858,7 +850,7 @@ function canPlayFromHand(card: Card): boolean {
   if (turnState.value !== 'WAITING_FOR_ACTION' && turnState.value !== 'STACKING_SKIP') return false
   if (turnState.value === 'STACKING_SKIP' && card.type !== 'skip') return false
   if (!topCard.value) return false
-  return canPlayCard(card, topCard.value, currentColor.value, drawStack.value, mpStore.stackingMode)
+  return canPlayCard(card, topCard.value, currentColor.value, drawStack.value)
 }
 
 // House-rule chaining: the other cards in my hand that share the tapped card's
@@ -872,7 +864,7 @@ function chainSiblingsForHand(card: Card): Card[] {
   if (!topCard.value) return []
   return myHand.value.filter(other =>
     other.id !== card.id &&
-    canChainCards([card, other], topCard.value!, currentColor.value, drawStack.value, mpStore.stackingMode)
+    canChainCards([card, other], topCard.value!, currentColor.value, drawStack.value)
   )
 }
 
@@ -919,9 +911,16 @@ async function handleSwapPlayer(playerId: string) {
   await mpStore.swapHands(playerId)
 }
 
-// Handler for Discard All top card selection
-async function handleDiscardAllTopSelect(cardId: string) {
-  await mpStore.selectDiscardAllTop(cardId)
+// Handlers for a just-drawn playable card: play it (only it) or pass.
+async function handlePlayDrawn() {
+  const card = mpStore.pendingDrawnPlayableCard
+  if (!card) return
+  mpStore.suppressDiscardSlam = true
+  await mpStore.playCard(card)
+}
+
+async function handlePassDrawn() {
+  await mpStore.passTurn()
 }
 
 async function handleDraw() {

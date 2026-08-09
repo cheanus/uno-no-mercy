@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Card, CardColor } from '../types/card'
-import { DEFAULT_STACKING_MODE, type StackingMode } from '../utils/gameRules'
 import { getDrawValue } from '../utils/gameRules'
 import { supabase, type GameRow, type GamePlayerRow } from '../lib/supabase'
 import { track } from '../utils/analytics'
@@ -46,7 +45,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     const error = ref<string | null>(null)
     const actionInProgress = ref(false)
     const suppressDiscardSlam = ref(false)
-    const stackingMode = ref<StackingMode>(DEFAULT_STACKING_MODE)
     const opponentLeft = ref(false)
     // Catch windows are a phase-5 server feature; until then nobody is catchable.
     const catchableUserId = ref<string | null>(null)
@@ -117,7 +115,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
             turn_state: v.turnState,
             roulette_target_color: v.rouletteTargetColor,
             eliminated_user_ids: v.players.filter(p => p.isEliminated).map(p => p.userId),
-            stacking_mode: v.stackingMode,
             is_public: false,
             version: lastSeq,
             created_at: '',
@@ -170,7 +167,9 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         return (view.value?.players ?? []).map(p => p.userId).filter(id => !connected.has(id))
     })
     const pendingDrawnWildCard = computed(() => view.value?.pendingDrawnWildCard ?? null)
-    const pendingDiscardAllCards = computed(() => view.value?.pendingDiscardAllCards ?? [])
+    // A just-drawn playable (non-wild) card: the owner may play it (only that
+    // card) or pass. Present only while the drawn card awaits a decision.
+    const pendingDrawnPlayableCard = computed(() => view.value?.pendingDrawnPlayableCard ?? null)
     // House rule: skips stacked against the current player (0 outside STACKING_SKIP).
     const skipStack = computed(() => view.value?.skipStack ?? 0)
 
@@ -203,7 +202,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 if (msg.seq < lastSeq) break
                 lastSeq = msg.seq
                 view.value = msg.game
-                stackingMode.value = msg.game.stackingMode
                 pendingIntent = null
                 actionInProgress.value = false
                 if (msg.game.you && msg.game.you.hand.length > mpStats.value.peakCards) {
@@ -213,7 +211,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                     pendingStartTrack = false
                     track('mp_game_started', {
                         players: msg.game.players.length,
-                        rules: msg.game.stackingMode,
                         rematch: trackedGameId !== null,
                     })
                     trackedGameId = msg.game.gameId
@@ -233,7 +230,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         }
                         catchableUserId.value = null
                         // Rematch re-seats spectating ex-players automatically.
-                        if (spectatedThisGame) track('mp_spectate_rematch_joined', { rules: stackingMode.value })
+                        if (spectatedThisGame) track('mp_spectate_rematch_joined')
                         eliminationOrder.value = []
                         selfEliminated.value = null
                         spectateStartedAt = 0
@@ -246,7 +243,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                             players: view.value?.players.length,
                             result: ev.winnerId === myUserId.value ? 'won' : 'lost',
                             duration_seconds: gameStartedAt ? Math.round((Date.now() - gameStartedAt) / 1000) : undefined,
-                            rules: stackingMode.value,
                         })
                         if (spectateStartedAt) {
                             track('mp_spectate_end', {
@@ -476,14 +472,14 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         }
     }
 
-    async function createRoom(mode: StackingMode, isPublic: boolean): Promise<string | null> {
+    async function createRoom(isPublic: boolean): Promise<string | null> {
         const token = await accessToken()
         if (!token) { error.value = 'You must be logged in to create a game'; return null }
         try {
             const res = await fetch(`${GAME_SERVER}/rooms`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-                body: JSON.stringify({ stackingMode: mode, public: isPublic }),
+                body: JSON.stringify({ public: isPublic }),
             })
             if (!res.ok) { error.value = 'Could not create the room'; return null }
             const { code } = await res.json() as { code: string }
@@ -509,15 +505,14 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         track('mp_join_failed', { reason: error.value ?? connectFailReason ?? 'unknown', attempt, method })
     }
 
-    async function createGame(mode: StackingMode = DEFAULT_STACKING_MODE) {
+    async function createGame() {
         loading.value = true
         error.value = null
         resetState()
         try {
-            const code = await createRoom(mode, false)
+            const code = await createRoom(false)
             if (!code) return null
-            stackingMode.value = mode
-            track('mp_room_created', { rules: mode, visibility: 'private' })
+            track('mp_room_created', { visibility: 'private' })
             if (!(await connect(code))) {
                 // Room exists server-side but we couldn't reach it — a host-side
                 // failure that was previously invisible to analytics.
@@ -561,7 +556,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         }
     }
 
-    async function quickMatch(mode: StackingMode = DEFAULT_STACKING_MODE) {
+    async function quickMatch() {
         loading.value = true
         error.value = null
         resetState()
@@ -576,10 +571,9 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 }
             }
             // Nothing open — host a public room and wait for company.
-            const code = await createRoom(mode, true)
+            const code = await createRoom(true)
             if (!code) return null
-            stackingMode.value = mode
-            track('mp_room_created', { rules: mode, visibility: 'public' })
+            track('mp_room_created', { visibility: 'public' })
             if (!(await connect(code))) {
                 trackJoinFailed('quick_match', 1)
                 return null
@@ -613,7 +607,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     }
 
     async function startGame() {
-        sendMsg({ t: 'start', stackingMode: stackingMode.value })
+        sendMsg({ t: 'start' })
     }
 
     /** The voice store asks for a RealtimeKit token over the game socket. */
@@ -662,6 +656,9 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         if (!isMyTurn.value || actionInProgress.value) return
         actionInProgress.value = true
         suppressDiscardSlam.value = true
+        // A freshly drawn playable card is the only playable card while it's
+        // pending — clearing it lets the honored PLAY_CARD through and tells
+        // the view the decision window is over.
         sendIntent({ kind: 'PLAY_CARD', cardId: card.id, chosenColor: selectedColor }, {
             // Optimistic echo: the card leaves the hand and lands on the pile
             // now; the authoritative snapshot confirms (or the error rolls back).
@@ -671,6 +668,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 if (card.type !== 'wildColorRoulette') {
                     v.currentColor = card.color === 'wild' ? (selectedColor ?? v.currentColor) : card.color
                 }
+                if (v.pendingDrawnPlayableCard?.id === card.id) v.pendingDrawnPlayableCard = null
             },
         })
     }
@@ -683,11 +681,10 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         sendIntent({ kind: 'DRAW' })
     }
 
-    // House rule: play several chainable cards as one action. Optimistic echo
-    // mirrors playCard — every chain card leaves the hand, the top card lands
-    // on the pile and (for non-wild tops) drives the current color.
+    // House rule: play several chainable cards as one action. A card that was
+    // just drawn can never be part of a chain.
     async function multiPlayCardAll(cards: Card[], topCardId: string, selectedColor?: CardColor) {
-        if (!isMyTurn.value || actionInProgress.value) return
+        if (!isMyTurn.value || actionInProgress.value || pendingDrawnPlayableCard.value) return
         actionInProgress.value = true
         suppressDiscardSlam.value = true
         sendIntent({ kind: 'MULTI_PLAY_CARD', cardIds: cards.map(c => c.id), topCardId, chosenColor: selectedColor }, {
@@ -700,8 +697,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         })
     }
 
-    // House rule: stop the skip-stack chain — the server holds the skipStack
-    // count and advances the turn skipStack times.
+    // House rule: stop the skip-stack chain — the server consumes one skip
+    // token and passes the rest down the line.
     async function acceptSkipStack(): Promise<void> {
         sendIntent({ kind: 'ACCEPT_SKIP_STACK' })
     }
@@ -723,8 +720,10 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         sendIntent({ kind: 'CHOOSE_DRAWN_WILD_COLOR', color })
     }
 
-    async function selectDiscardAllTop(cardId: string) {
-        sendIntent({ kind: 'PICK_DISCARD_ALL_TOP', cardId })
+    // Decline the freshly drawn playable card — the turn passes.
+    async function passTurn() {
+        if (!pendingDrawnPlayableCard.value) return
+        sendIntent({ kind: 'PASS_TURN' })
     }
 
     async function callUno() {
@@ -752,13 +751,12 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         isMyTurn,
         gameStatus,
         roomCode,
-        stackingMode,
         opponentLeft,
         realtimeStatus,
         actionInProgress,
         suppressDiscardSlam,
         pendingDrawnWildCard,
-        pendingDiscardAllCards,
+        pendingDrawnPlayableCard,
         skipStack,
         presentUserIds,
         presence,
@@ -781,7 +779,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         skipSwap,
         setRouletteColor,
         playDrawnWildCard,
-        selectDiscardAllTop,
+        passTurn,
         callUno,
         kickPlayer,
         updateMyName,

@@ -9,26 +9,22 @@ export const DEFAULT_STACKING_MODE: StackingMode = 'official'
 /**
  * Checks if a card can be played on top of the current top card.
  *
- * Stacking modes:
- *  - 'official': any draw card stacks only if its draw value >= the top card's
- *  - 'house':    wild draw cards stack on any draw card; colored draw cards still need equal-or-higher
- *  - 'casual':   any draw card stacks on any draw card
+ * One house-rule set (no stacking-mode selector anymore): a draw card answers
+ * a stack only if its draw value >= the top card's draw value, and a colored
+ * draw card must also match the live color or the top card's type. Wild draw
+ * cards are held to the same draw-value bar (never stack for free).
  */
 export function canPlayCard(
     card: Card,
     topCard: Card,
     currentColor: CardColor,
     drawStack: number,
-    stackingMode: StackingMode = DEFAULT_STACKING_MODE
+    _stackingMode: StackingMode = DEFAULT_STACKING_MODE
 ): boolean {
-    // Stacking Logic - varies by stacking mode
+    // Stacking Logic - one rule set
     if (drawStack > 0) {
         const drawVal = getDrawValue(card)
         if (drawVal <= 0) return false
-
-        if (stackingMode === 'casual') {
-            return true
-        }
 
         // Colored draw cards must also match the top card's color or type when
         // stacking (red draw4 can't stack on red draw2; blue draw2 can, via type).
@@ -36,14 +32,6 @@ export function canPlayCard(
             if (card.color !== currentColor && card.type !== topCard.type) return false
         }
 
-        if (stackingMode === 'house') {
-            // Wild draw cards stack on anything
-            if (card.color === 'wild') return true
-            // Colored draw cards still need equal-or-higher
-            return drawVal >= getDrawValue(topCard)
-        }
-
-        // 'official'
         return drawVal >= getDrawValue(topCard)
     }
 
@@ -86,7 +74,7 @@ function chainCategory(card: Card): ChainCategory | null {
         if (card.value !== 0 && card.value !== 7) return 'number'
         return null
     }
-    if (card.type === 'skip' || card.type === 'reverse' || card.type === 'skipEveryone' || card.type === 'discardAll') {
+    if (card.type === 'skip' || card.type === 'reverse' || card.type === 'skipEveryone') {
         return 'function'
     }
     if (getDrawValue(card) > 0) return 'draw'

@@ -10,7 +10,6 @@ import {
     playCard,
     playCards,
     rouletteDrawStep,
-    selectDiscardAllTop,
     setRouletteColor,
 } from '../engine'
 
@@ -37,9 +36,7 @@ function makeState(overrides: Partial<EngineState> = {}): EngineState {
         gameState: 'PLAYING',
         winnerId: null,
         rouletteTargetColor: null,
-        rouletteInitiatorId: null,
         skipStack: 0,
-        pendingDiscardAllCards: [],
         swapInitiatorId: null,
         hasCalledUno: {},
         stackingMode: 'official',
@@ -48,28 +45,30 @@ function makeState(overrides: Partial<EngineState> = {}): EngineState {
 }
 
 describe('deck composition', () => {
-    it('generates the full 168-card No Mercy deck', () => {
+    it('generates the full 164-card No Mercy deck (plain wilds removed)', () => {
         const deck = generateFullDeck()
-        expect(deck.length).toBe(168)
+        expect(deck.length).toBe(164)
         const breakdown = getDeckBreakdown(deck)
         expect(breakdown['number-0']).toBe(4)
         expect(breakdown['number-5']).toBe(8)
         expect(breakdown['skipEveryone-red']).toBe(3)
         expect(breakdown['discardAll-blue']).toBe(3)
-        expect(breakdown['wild-wild']).toBe(4)
+        // v2: the four plain wilds are gone from the game entirely.
+        expect(breakdown['wild-wild'] ?? 0).toBe(0)
         expect(breakdown['wildColorRoulette-wild']).toBe(4)
     })
 })
 
 describe('canPlayCard stacking', () => {
     const topDraw4 = card('t', 'red', 'draw4')
-    it('official mode requires equal-or-higher draw value', () => {
-        expect(canPlayCard(card('a', 'blue', 'draw2'), topDraw4, 'red', 4, 'official')).toBe(false)
-        expect(canPlayCard(card('b', 'blue', 'draw4'), topDraw4, 'red', 4, 'official')).toBe(true)
-        expect(canPlayCard(card('c', 'wild', 'draw6'), topDraw4, 'red', 4, 'official')).toBe(true)
+    it('the single official rule: a draw answers a stack only with equal-or-higher value', () => {
+        expect(canPlayCard(card('a', 'blue', 'draw2'), topDraw4, 'red', 4)).toBe(false)
+        expect(canPlayCard(card('b', 'blue', 'draw4'), topDraw4, 'red', 4)).toBe(true)
+        expect(canPlayCard(card('c', 'wild', 'draw6'), topDraw4, 'red', 4)).toBe(true)
+        expect(canPlayCard(card('d', 'wild', 'draw10'), topDraw4, 'red', 4)).toBe(true)
     })
     it('non-draw cards never answer a stack', () => {
-        expect(canPlayCard(red5, topDraw4, 'red', 4, 'casual')).toBe(false)
+        expect(canPlayCard(red5, topDraw4, 'red', 4)).toBe(false)
     })
 })
 
@@ -105,7 +104,7 @@ describe('playCard', () => {
         expect(s.players[2]!.hand.map(c => c.id)).toEqual(['c-a'])
     })
 
-    it('applies the top card effect on a single-match Discard All', () => {
+    it('dumps same-color hand cards but keeps itself on top', () => {
         const discallRed = card('c-da', 'red', 'discardAll')
         const redReverse = card('c-rr', 'red', 'reverse')
         const blue3 = card('c-b3', 'blue', 'number', 3)
@@ -115,11 +114,18 @@ describe('playCard', () => {
 
         playCard(s, 'p-0', 'c-da')
 
-        expect(s.direction).toBe(-1)
+        // Same-colour cards go under the Discard All; it stays the top/colour.
         expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-b3'])
+        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('c-da')
+        expect(s.currentColor).toBe('red')
+        // No reverse effect — the card on top is the discardAll itself.
+        expect(s.direction).toBe(1)
+        // Turn passes to the next player normally.
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
-    it('wins through the picker when a Discard All empties the hand', () => {
+    it('wins when a Discard All empties the hand', () => {
         const discallRed = card('c-da', 'red', 'discardAll')
         const r3 = card('c-r3', 'red', 'number', 3)
         const r9 = card('c-r9', 'red', 'number', 9)
@@ -127,16 +133,12 @@ describe('playCard', () => {
             players: [player('p-0', 'You', [discallRed, r3, r9]), player('p-1', 'B1')],
         })
 
-        // Multiple matches without a host pick → picker state (the top-card
-        // choice is the player's), never a silent resolve.
         playCard(s, 'p-0', 'c-da')
-        expect(s.turnState).toBe('CHOOSING_DISCARD_ALL_TOP')
 
-        // Resolving empties the hand → immediate win, no stranded turn.
-        selectDiscardAllTop(s, 'c-r3')
+        // No picker anymore — the dump resolves synchronously and wins.
         expect(s.winnerId).toBe('p-0')
         expect(s.gameState).toBe('GAME_OVER')
-        expect(s.pendingDiscardAllCards).toEqual([])
+        expect(s.players[0]!.hand).toEqual([])
     })
 
     it('advances the turn when a Discard All matches nothing else in hand', () => {
@@ -170,7 +172,7 @@ describe('playCard', () => {
         expect(s.gameState).toBe('GAME_OVER')
     })
 
-    it('enters the picker state on a multi-match Discard All without a pick', () => {
+    it('dumps ALL same-colour cards without any picker state', () => {
         const discallRed = card('c-da', 'red', 'discardAll')
         const r3 = card('c-r3', 'red', 'number', 3)
         const r9 = card('c-r9', 'red', 'number', 9)
@@ -181,16 +183,13 @@ describe('playCard', () => {
 
         const res = playCard(s, 'p-0', 'c-da')
 
-        expect(s.turnState).toBe('CHOOSING_DISCARD_ALL_TOP')
-        expect(s.pendingDiscardAllCards.map(c => c.id).sort()).toEqual(['c-r3', 'c-r9'])
-        expect(res.events.some(e => e.t === 'CHOOSE_DISCARD_ALL_TOP')).toBe(true)
-
-        // Resolving via the picker passes the turn with the chosen top applied.
-        selectDiscardAllTop(s, 'c-r9')
+        // No picker state, no CHOOSE event — the dump is synchronous.
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
-        expect(s.currentPlayerIndex).toBe(1)
-        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('c-r9')
         expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-b3'])
+        expect(res.events.some(e => e.t === 'CHOOSE_DISCARD_ALL_TOP')).toBe(false)
+        // The discardAll card itself stays on top for the next player.
+        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('c-da')
+        expect(s.currentPlayerIndex).toBe(1)
     })
 
     it('keeps the turn after Skip Everyone and reports PLAY_AGAIN', () => {
@@ -348,74 +347,73 @@ describe('mercy rule', () => {
 describe('canChainCards', () => {
     it('chains two same-value numbers of different colors on a matching pile', () => {
         const blue5 = card('c-b5', 'blue', 'number', 5)
-        expect(canChainCards([red5, blue5], red5, 'red', 0, 'official')).toBe(true)
+        expect(canChainCards([red5, blue5], red5, 'red', 0)).toBe(true)
     })
 
     it('chains two skips of different colors', () => {
         const redSkip = card('c-rs', 'red', 'skip')
         const blueSkip = card('c-bs', 'blue', 'skip')
-        expect(canChainCards([redSkip, blueSkip], redSkip, 'red', 0, 'official')).toBe(true)
+        expect(canChainCards([redSkip, blueSkip], redSkip, 'red', 0)).toBe(true)
     })
 
     it('chains colored draw cards with equal draw values across colors', () => {
         const redD2 = card('c-rd2', 'red', 'draw2')
         const blueD2 = card('c-bd2', 'blue', 'draw2')
-        expect(canChainCards([redD2, blueD2], redD2, 'red', 0, 'official')).toBe(true)
+        expect(canChainCards([redD2, blueD2], redD2, 'red', 0)).toBe(true)
     })
 
     it('chains two wildReverseDraw4 cards', () => {
         const a = card('c-wrd4a', 'wild', 'wildReverseDraw4')
         const b = card('c-wrd4b', 'wild', 'wildReverseDraw4')
-        expect(canChainCards([a, b], a, 'red', 0, 'official')).toBe(true)
+        expect(canChainCards([a, b], a, 'red', 0)).toBe(true)
     })
 
     it('rejects a draw2 + draw4 chain (different draw values)', () => {
         const d2 = card('c-d2', 'red', 'draw2')
         const d4 = card('c-d4', 'blue', 'draw4')
-        expect(canChainCards([d2, d4], d2, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([d2, d4], d2, 'red', 0)).toBe(false)
     })
 
     it('rejects draw4 + wildReverseDraw4 (same value, different wild-ness)', () => {
         const d4 = card('c-d4c', 'red', 'draw4')
         const wrd4 = card('c-wrd4', 'wild', 'wildReverseDraw4')
-        expect(canChainCards([d4, wrd4], d4, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([d4, wrd4], d4, 'red', 0)).toBe(false)
     })
 
-    it('rejects chains containing a plain wild, roulette, 0, or 7 anywhere', () => {
-        const wild = card('c-wild', 'wild', 'wild')
+    it('rejects chains containing a roulette, 0, or 7 anywhere', () => {
         const roulette = card('c-roul', 'wild', 'wildColorRoulette')
         const zero = card('c-zero', 'blue', 'number', 0)
         const seven = card('c-seven', 'blue', 'number', 7)
-        expect(canChainCards([wild, red5], red5, 'red', 0, 'official')).toBe(false)
-        expect(canChainCards([red5, wild], red5, 'red', 0, 'official')).toBe(false)
-        expect(canChainCards([roulette], red5, 'red', 0, 'official')).toBe(false)
-        expect(canChainCards([zero, zero], red5, 'red', 0, 'official')).toBe(false)
-        expect(canChainCards([red5, zero], red5, 'red', 0, 'official')).toBe(false)
-        expect(canChainCards([seven, seven], red5, 'red', 0, 'official')).toBe(false)
-        expect(canChainCards([red5, seven], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([roulette], red5, 'red', 0)).toBe(false)
+        expect(canChainCards([zero, zero], red5, 'red', 0)).toBe(false)
+        expect(canChainCards([red5, zero], red5, 'red', 0)).toBe(false)
+        expect(canChainCards([seven, seven], red5, 'red', 0)).toBe(false)
+        expect(canChainCards([red5, seven], red5, 'red', 0)).toBe(false)
+    })
+
+    it('rejects a discardAll anywhere in a chain (it is not chainable)', () => {
+        const da = card('c-da', 'red', 'discardAll')
+        expect(canChainCards([da, red5], red5, 'red', 0)).toBe(false)
+        expect(canChainCards([red5, da], red5, 'red', 0)).toBe(false)
     })
 
     it('rejects a first card that is not playable on the pile', () => {
         const blue3 = card('c-b3', 'blue', 'number', 3)
-        expect(canChainCards([blue3, blue3], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([blue3, blue3], red5, 'red', 0)).toBe(false)
     })
 
     it('rejects an empty chain', () => {
-        expect(canChainCards([], red5, 'red', 0, 'official')).toBe(false)
+        expect(canChainCards([], red5, 'red', 0)).toBe(false)
     })
 })
 
 describe('canPlayCard stacking color check', () => {
     const topD2 = card('c-top-d2', 'red', 'draw2')
 
-    it('official: a colored draw4 needs the top color or type to stack', () => {
-        expect(canPlayCard(card('a', 'blue', 'draw4'), topD2, 'red', 2, 'official')).toBe(false)
-        expect(canPlayCard(card('b', 'red', 'draw4'), topD2, 'red', 2, 'official')).toBe(true)
-        expect(canPlayCard(card('c', 'blue', 'draw2'), topD2, 'red', 2, 'official')).toBe(true)
-    })
-
-    it('casual: any draw card stacks regardless of color', () => {
-        expect(canPlayCard(card('d', 'blue', 'draw4'), topD2, 'red', 2, 'casual')).toBe(true)
+    it('official: a colored draw4 needs the top color to stack', () => {
+        expect(canPlayCard(card('a', 'blue', 'draw4'), topD2, 'red', 2)).toBe(false)
+        expect(canPlayCard(card('b', 'red', 'draw4'), topD2, 'red', 2)).toBe(true)
+        expect(canPlayCard(card('c', 'blue', 'draw2'), topD2, 'red', 2)).toBe(true)
     })
 })
 
@@ -509,8 +507,8 @@ describe('playCards', () => {
     })
 })
 
-describe('wildReverseDraw4 self-target in 2 players', () => {
-    it('leaves the player to face their own 4-stack', () => {
+describe('wildReverseDraw4 parity in 2 players', () => {
+    it('an ODD chain faces the stack itself (self-target)', () => {
         const s = makeState({
             players: [player('p-0', 'You', [card('w4', 'wild', 'wildReverseDraw4'), red5]), player('p-1', 'B1')],
         })
@@ -522,10 +520,26 @@ describe('wildReverseDraw4 self-target in 2 players', () => {
         expect(s.drawStack).toBe(4)
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
+
+    it('an EVEN chain returns the direction so the opponent faces the stack', () => {
+        const a = card('w4a', 'wild', 'wildReverseDraw4')
+        const b = card('w4b', 'wild', 'wildReverseDraw4')
+        const s = makeState({
+            players: [player('p-0', 'You', [a, b, red5]), player('p-1', 'B1')],
+        })
+
+        const res = playCards(s, 'p-0', ['w4a', 'w4b'], 'w4b')
+
+        expect(res.ok).toBe(true)
+        expect(s.direction).toBe(1)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.drawStack).toBe(8)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
 })
 
-describe('roulette initiator rewrite', () => {
-    it('the initiator draws once the next player names the color', () => {
+describe('roulette victim rewrite', () => {
+    it('the NEXT player names the color and draws until a match', () => {
         const roulette = card('c-roul', 'wild', 'wildColorRoulette')
         const s = makeState({
             players: [player('p-0', 'You', [roulette, red5]), player('p-1', 'Bot')],
@@ -540,27 +554,27 @@ describe('roulette initiator rewrite', () => {
         const res = playCard(s, 'p-0', 'c-roul')
 
         expect(res.ok).toBe(true)
-        expect(s.rouletteInitiatorId).toBe('p-0')
+        // No initiator tracking anymore — the victim IS the next player.
         expect(s.currentPlayerIndex).toBe(1)
         expect(s.turnState).toBe('CHOOSING_ROULETTE_COLOR')
 
         expect(setRouletteColor(s, 'blue')).toBe(true)
         expect(s.rouletteTargetColor).toBe('blue')
-        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.currentPlayerIndex).toBe(1)
         expect(s.turnState).toBe('ROULETTE_DRAWING')
 
         const ev: EngineEvent[] = []
         expect(rouletteDrawStep(s, ev)).toBe('continue')
         expect(rouletteDrawStep(s, ev)).toBe('continue')
         expect(rouletteDrawStep(s, ev)).toBe('match')
-        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.currentPlayerIndex).toBe(1)
         expect(s.currentColor).toBe('blue')
-        expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-red-5', 'd-r4', 'd-g2', 'd-b9'])
+        expect(s.players[1]!.hand.map(c => c.id)).toEqual(['d-r4', 'd-g2', 'd-b9'])
     })
 })
 
 describe('acceptSkipStack', () => {
-    it('clears the stack, advances past it, then refuses to run again', () => {
+    it('consumes ONE skip token per call — the rest travel on', () => {
         const s = makeState({
             players: [
                 player('p-0', 'You'),
@@ -574,11 +588,25 @@ describe('acceptSkipStack', () => {
         })
         const ev: EngineEvent[] = []
 
+        // Token 1: p-0 is skipped, stack (2) travels to p-1.
+        expect(acceptSkipStack(s, ev)).toBe(true)
+        expect(s.skipStack).toBe(2)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('STACKING_SKIP')
+
+        // Token 2: p-1 is skipped, stack (1) travels to p-2.
+        ev.length = 0
+        expect(acceptSkipStack(s, ev)).toBe(true)
+        expect(s.skipStack).toBe(1)
+        expect(s.currentPlayerIndex).toBe(2)
+        expect(s.turnState).toBe('STACKING_SKIP')
+
+        // Token 3: last token — p-2 is skipped, turn fully resolves.
+        ev.length = 0
         expect(acceptSkipStack(s, ev)).toBe(true)
         expect(s.skipStack).toBe(0)
-        expect(s.turnState).toBe('WAITING_FOR_ACTION')
         expect(s.currentPlayerIndex).toBe(3)
-        expect(ev.filter(e => e.t === 'TURN_ADVANCED')).toHaveLength(3)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
 
         expect(acceptSkipStack(s, [])).toBe(false)
     })

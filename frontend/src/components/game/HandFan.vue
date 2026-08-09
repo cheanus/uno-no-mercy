@@ -346,7 +346,7 @@ const chainTopId = computed(() => {
   if (selectedChainCards.value.length > 0) return selectedChainCards.value[selectedChainCards.value.length - 1]!.id
   return chainBase.value?.id ?? null
 })
-// Mirror DiscardAllPickerModal: screen-size-aware card size in the picker.
+// Screen-size aware card size in the chain picker.
 const chainCardSize = computed(() => {
   if (isMobile.value) return { width: 76, height: 106 }
   if (isTablet.value) return { width: 96, height: 134 }

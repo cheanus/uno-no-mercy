@@ -6,7 +6,6 @@ import { applyIntent, applyUnoCatch, autoResolveAbsentTurn, forceEliminate, pers
 import { addParticipant, createMeeting, deactivateMeeting, voiceConfigured, type VoiceEnv } from './voice'
 import { gcWindowMs } from './roomGc'
 import { canSeat } from './seats'
-import type { StackingMode } from '../../shared/engine'
 
 interface Env extends AuthEnv, VoiceEnv {
     ROOM: DurableObjectNamespace
@@ -126,7 +125,7 @@ export default {
             const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
             const creator = await verifySupabaseToken(token, env)
             if (!creator) return withCors(new Response('unauthorized', { status: 401 }), req)
-            const opts = await req.json<{ public?: boolean; stackingMode?: string }>().catch(() => ({} as { public?: boolean; stackingMode?: string }))
+            const opts = await req.json<{ public?: boolean }>().catch(() => ({} as { public?: boolean }))
             const code = generateRoomCode()
             const timings = await Promise.all(
                 Array.from({ length: CANDIDATES }, async (_, i) => {
@@ -143,7 +142,7 @@ export default {
             const winner = timings[0]!
             await candidateStub(env, code, winner.i).fetch('https://do/activate', {
                 method: 'POST',
-                body: JSON.stringify({ code, hostUserId: creator.userId, stackingMode: opts.stackingMode ?? 'official', isPublic: !!opts.public }),
+                body: JSON.stringify({ code, hostUserId: creator.userId, isPublic: !!opts.public }),
             })
             if (opts.public) {
                 await directoryStub(env).fetch('https://do/dir-register', { method: 'POST', body: JSON.stringify({ code }) })
@@ -198,7 +197,6 @@ interface RoomRecord {
     code: string
     createdAt: number
     hostUserId: string
-    stackingMode: string
     isPublic: boolean
     /** RealtimeKit meeting backing this room's voice channel; created lazily. */
     voiceMeetingId?: string
@@ -337,7 +335,6 @@ export class GameRoomDO {
         // Same id scheme as game_results rows — distinct per dealt game.
         const gameId = this.game && roomRec ? `do-${roomRec.code}-${this.game.startedAt}` : null
         const view = personalView(this.game ?? null, this.roomStatus(), userId, roster, connected, roomRec?.hostUserId ?? null, gameId)
-        if (!this.game && roomRec) view.stackingMode = roomRec.stackingMode as StackingMode
         return view
     }
 
@@ -379,10 +376,10 @@ export class GameRoomDO {
                 return Response.json(!!(await this.ctx.storage.get('room')))
 
             case '/activate': {
-                const body = await req.json<{ code: string; hostUserId: string; stackingMode?: string; isPublic?: boolean }>()
+                const body = await req.json<{ code: string; hostUserId: string; isPublic?: boolean }>()
                 const room: RoomRecord = {
                     code: body.code, createdAt: Date.now(), hostUserId: body.hostUserId,
-                    stackingMode: body.stackingMode ?? 'official', isPublic: !!body.isPublic,
+                    isPublic: !!body.isPublic,
                 }
                 await this.ctx.storage.put('room', room)
                 this.roomIsPublic = !!body.isPublic
@@ -610,7 +607,7 @@ export class GameRoomDO {
                     this.send(ws, { t: 'error', code: 'need-players' })
                     return
                 }
-                const { game, events } = startGame(seated, msg.stackingMode ?? (roomRec.stackingMode as StackingMode) ?? 'official')
+                const { game, events } = startGame(seated)
                 this.game = game
                 if (roomRec.isPublic) {
                     // A started room is no longer joinable via quick match.

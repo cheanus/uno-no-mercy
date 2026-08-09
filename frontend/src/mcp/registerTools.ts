@@ -112,10 +112,9 @@ export function registerMcpTools(pinia: Pinia): void {
             return {
                 color: (mp.currentGame?.current_color as CardColor) ?? 'red',
                 drawStack: mp.currentGame?.draw_stack ?? 0,
-                stackingMode: mp.stackingMode,
             }
         }
-        return { color: sp.currentColor, drawStack: sp.drawStack, stackingMode: sp.stackingMode }
+        return { color: sp.currentColor, drawStack: sp.drawStack }
     }
 
     const turnStateOf = (): string => {
@@ -134,16 +133,16 @@ export function registerMcpTools(pinia: Pinia): void {
         return (sp.pendingDrawnWildCard as Card | null) ?? null
     }
 
-    const pendingDiscardAll = (): Card[] => {
-        if (mode() === 'multi') return (mp.pendingDiscardAllCards as Card[]) ?? []
-        return (sp.pendingDiscardAllCards as Card[]) ?? []
+    const pendingDrawnPlayable = (): Card | null => {
+        if (mode() === 'multi') return (mp.pendingDrawnPlayableCard as Card | null) ?? null
+        return (sp.pendingDrawnPlayCard as Card | null) ?? null
     }
 
     const legalPlays = (): Card[] => {
         const top = topCard()
         if (!top) return []
-        const { color, drawStack, stackingMode } = ruleContext()
-        return myHand().filter((c) => canPlayCard(c, top, color, drawStack, stackingMode))
+        const { color, drawStack } = ruleContext()
+        return myHand().filter((c) => canPlayCard(c, top, color, drawStack))
     }
 
     const opponents = (): Array<{ id: string; name: string; card_count: number | null }> => {
@@ -175,16 +174,21 @@ export function registerMcpTools(pinia: Pinia): void {
         if (pendingDrawnWild()) {
             return { action: 'choose_wild_color', options: { colors: COLORS } }
         }
+        if (pendingDrawnPlayable()) {
+            // A drawn playable card: play it (only that card) or pass.
+            const card = pendingDrawnPlayable()!
+            return {
+                action: 'play_or_pass_drawn',
+                options: {
+                    card: { id: card.id, color: card.color, type: card.type, value: card.value, needs_color: false },
+                },
+            }
+        }
         switch (ts) {
             case 'CHOOSING_PLAYER_TO_SWAP':
                 return { action: 'choose_swap_target', options: { players: opponents(), may_skip: true } }
             case 'CHOOSING_ROULETTE_COLOR':
                 return { action: 'choose_roulette_color', options: { colors: COLORS } }
-            case 'CHOOSING_DISCARD_ALL_TOP':
-                return {
-                    action: 'choose_discard_all_top',
-                    options: { cards: pendingDiscardAll().map((c) => c.id) },
-                }
             case 'DEALING':
             case 'ROULETTE_DRAWING':
                 return { action: 'wait', options: null }
@@ -326,31 +330,23 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'start_single_player',
             description: 'Start an offline game against the bot, exactly like the in-app vs-bot game: you versus one bot ("Terminator"). Deals hands and begins play.',
-            inputSchema: {
-                type: 'object',
-                properties: {
-                    stacking_mode: { type: 'string', enum: ['official', 'house', 'casual'] },
-                },
-            },
-            handler: async (args) => {
+            inputSchema: noArgs,
+            handler: async () => {
                 // Mirror startLocalGame (App.vue): you vs one bot, "Terminator".
                 // Only initialize — the mounted GameView deals the hands when it
                 // sees `isDealing` flip true; dealing here too would double-deal.
                 // The agent calls wait_for_turn to wait out the deal.
-                sp.initializeGame(['You', 'Terminator'], args.stacking_mode)
+                sp.initializeGame(['You', 'Terminator'])
                 return buildState()
             },
         },
         {
             name: 'create_multiplayer_game',
             description: 'Create an online room and become the host. Returns the room code to share.',
-            inputSchema: {
-                type: 'object',
-                properties: { stacking_mode: { type: 'string', enum: ['official', 'house', 'casual'] } },
-            },
-            handler: async (args) => {
+            inputSchema: noArgs,
+            handler: async () => {
                 await ensureSession()
-                const game = await mp.createGame(args.stacking_mode)
+                const game = await mp.createGame()
                 return { room_code: game?.room_code ?? null, ...(buildState() as object) }
             },
         },
@@ -393,9 +389,15 @@ export function registerMcpTools(pinia: Pinia): void {
             handler: async (args) => {
                 requireMyTurn()
                 const card = findInHand(String(args.card_id))
+                // While a drawn card awaits a decision, ONLY that card may be
+                // played — never a hand card, and never as part of a chain.
+                const drawn = pendingDrawnPlayable()
+                if (drawn && drawn.id !== card.id) {
+                    throw new Error('Only the card you just drew can be played now — or pass it. See get_state.required_action.')
+                }
                 const top = topCard()
-                const { color, drawStack, stackingMode } = ruleContext()
-                if (!top || !canPlayCard(card, top, color, drawStack, stackingMode)) {
+                const { color, drawStack } = ruleContext()
+                if (!top || !canPlayCard(card, top, color, drawStack)) {
                     throw new Error('That card is not a legal play right now. See get_state.required_action.')
                 }
                 let chosen: CardColor | undefined
@@ -408,7 +410,7 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'draw_card',
             description:
-                'Draw from the deck. If a draw stack is active you take the penalty; otherwise you draw until you find a playable card.',
+                'Draw from the deck. If a draw stack is active you take the penalty; otherwise you draw one card and may play it (only that card) or pass it.',
             inputSchema: noArgs,
             handler: async () => {
                 requireMyTurn()
@@ -498,18 +500,13 @@ export function registerMcpTools(pinia: Pinia): void {
             },
         },
         {
-            name: 'select_discard_all_top',
-            description: 'After a discard-all, choose which of the discarded cards lands on top of the pile.',
-            inputSchema: {
-                type: 'object',
-                properties: { card_id: { type: 'string' } },
-                required: ['card_id'],
-            },
-            handler: async (args) => {
+            name: 'pass_drawn_card',
+            description: 'Decline the card you just drew and pass your turn (the drawn card stays in your hand).',
+            inputSchema: noArgs,
+            handler: async () => {
                 requireMyTurn()
-                if (typeof args.card_id !== 'string') throw new Error('card_id is required.')
-                if (mode() === 'multi') await mp.selectDiscardAllTop(args.card_id)
-                else sp.selectDiscardAllTop(args.card_id)
+                if (mode() === 'multi') await mp.passTurn()
+                else sp.passDrawnCard()
                 return buildState()
             },
         },
@@ -544,6 +541,9 @@ export function registerMcpTools(pinia: Pinia): void {
                 names.push('play_card', 'draw_card')
                 if (shouldCallUno()) names.push('call_uno')
                 break
+            case 'play_or_pass_drawn':
+                names.push('play_card', 'pass_drawn_card')
+                break
             case 'choose_wild_color':
                 names.push('pick_wild_color')
                 break
@@ -552,9 +552,6 @@ export function registerMcpTools(pinia: Pinia): void {
                 break
             case 'choose_roulette_color':
                 names.push('set_roulette_color')
-                break
-            case 'choose_discard_all_top':
-                names.push('select_discard_all_top')
                 break
         }
         return names

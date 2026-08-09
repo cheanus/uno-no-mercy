@@ -314,14 +314,14 @@ function retryGuestSignin() {
   void attemptGuestSignin(lastGuestNickname)
 }
 
-function startLocalGame(mode?: 'official' | 'house' | 'casual') {
-  localGameStore.initializeGame(['You', 'Terminator'], mode)
+function startLocalGame() {
+  localGameStore.initializeGame(['You', 'Terminator'])
 }
 
 // The daily challenge: official rules, date-seeded so the whole world gets
 // the same deal today.
 function startDailyGame() {
-  localGameStore.initializeGame(['You', 'Terminator'], 'official', { dailySeed: localDateString() })
+  localGameStore.initializeGame(['You', 'Terminator'], { dailySeed: localDateString() })
 }
 </script>
 

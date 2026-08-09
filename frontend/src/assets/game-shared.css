@@ -214,6 +214,37 @@
 .catch-pop-enter-active, .catch-pop-leave-active { transition: opacity 0.18s, transform 0.18s; }
 .catch-pop-enter-from, .catch-pop-leave-to { opacity: 0; transform: translateY(8px); }
 
+/* Decide on a just-drawn playable card: PLAY IT or PASS. Calmer than the
+   alert-styled catch button — two equal siblings under the dock. */
+.drawn-choice {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.drawn-choice .catch-btn {
+  animation: none;
+  box-shadow: 0 6px 24px rgba(0, 255, 102, 0.35);
+  background: #00a854;
+}
+
+.pass-btn {
+  padding: 0.5rem 1.1rem;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  font-family: var(--font-display, 'Black Ops One'), sans-serif;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pass-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .catch-btn { animation: none; }
 }

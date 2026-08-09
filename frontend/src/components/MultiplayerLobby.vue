@@ -140,21 +140,6 @@
              created games, so it lives inside the same card, above the button
              that consumes it. -->
         <div class="create-card">
-          <div class="mode-row">
-            <span class="mode-label">Rules</span>
-            <div class="mode-pills">
-              <button
-                v-for="m in stackingModes"
-                :key="m.value"
-                class="mode-pill"
-                :class="{ active: selectedStackingMode === m.value }"
-                @click="selectedStackingMode = m.value"
-              >
-                {{ m.label }}
-              </button>
-            </div>
-          </div>
-          <p class="mode-desc">{{ currentModeDesc }}</p>
           <Button
             variant="primary"
             size="lg"
@@ -164,6 +149,7 @@
           >
             {{ mpStore.loading ? 'CREATING...' : 'CREATE GAME' }}
           </Button>
+          <p class="mode-desc">Fixed house rules: official stacking, serial skip tokens, draw-or-pass on the drawn card.</p>
         </div>
 
         <!-- Other ways in: icon-led list rows, one identity color per mode -->
@@ -185,7 +171,7 @@
             </span>
             <ChevronRight class="mode-chev" :size="16" aria-hidden="true" />
           </button>
-          <button class="mode-item" @click="$emit('playLocal', selectedStackingMode)">
+          <button class="mode-item" @click="$emit('playLocal')">
             <span class="mode-glyph mode-glyph--dim"><Bot :size="17" :stroke-width="2.25" aria-hidden="true" /></span>
             <span class="mode-text">
               <span class="mode-name">Play vs bot</span>
@@ -222,9 +208,11 @@
           <!-- Same content, structured: the rule set is card metadata, so it
                reads as a hairline-separated footer instead of floating in the
                same stack as the code and its action. -->
+          <!-- House rules are fixed in v2 — the footer reads as room metadata
+               but no longer offers a picker. -->
           <div class="room-mode-footer">
-            <span class="room-mode-tag">{{ modeLabel(mpStore.stackingMode) }} RULES</span>
-            <p class="room-mode-desc">{{ modeDesc(mpStore.stackingMode) }}</p>
+            <span class="room-mode-tag">HOUSE RULES</span>
+            <p class="room-mode-desc">Official stacking &middot; serial skip tokens &middot; draw-or-pass</p>
           </div>
         </div>
 
@@ -464,15 +452,13 @@ import { preloadCardImages } from '../utils/preloadCardImages'
 import { useAuthStore } from '../stores/authStore'
 import { useMultiplayerStore } from '../stores/multiplayerStore'
 import { useVoiceStore } from '../stores/voiceStore'
-import { useGameStore } from '../stores/gameStore'
 import SiteFooter from './SiteFooter.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import Button from './ui/Button.vue'
 import VoiceMicCluster from './game/VoiceMicCluster.vue'
-import type { StackingMode } from '../utils/gameRules'
 
 const emit = defineEmits<{
-  (e: 'playLocal', mode: StackingMode): void
+  (e: 'playLocal'): void
   (e: 'playDaily'): void
   (e: 'showAuth'): void
   (e: 'showStats'): void
@@ -528,7 +514,6 @@ watch(
   { immediate: true },
 )
 const voiceStore = useVoiceStore()
-const gameStore = useGameStore()
 
 const showJoinModal = ref(false)
 // A join hit a room the server no longer knows — show the ended card, not a retry trap.
@@ -540,7 +525,6 @@ const editTarget = ref<'bar' | 'room' | null>(null)
 const nameInput = ref('')
 const joinCode = ref('')
 const copied = ref(false)
-const selectedStackingMode = ref<StackingMode>(gameStore.stackingMode)
 
 // When the page loads with ?join=ABCDEF, pre-fill the join input and
 // fire the join automatically. Friends sharing the invite URL drop
@@ -586,20 +570,8 @@ function handleVoiceMute(userId: string) {
   else voiceStore.toggleMuteForMe(userId)
 }
 
-const stackingModes: { value: StackingMode; label: string; desc: string }[] = [
-  { value: 'official', label: 'OFFICIAL', desc: 'Printed rules — stack a draw only with equal or higher value' },
-  { value: 'house', label: 'HOUSE', desc: 'Wild draws (+4 / +6 / +10) stack on anything; colored draws stay strict' },
-  { value: 'casual', label: 'CASUAL', desc: 'Anything goes — any draw card stacks on any other draw card' },
-]
-
-function modeLabel(m: StackingMode) {
-  return stackingModes.find((x) => x.value === m)?.label || 'OFFICIAL'
-}
-
-function modeDesc(m: StackingMode) {
-  return stackingModes.find((x) => x.value === m)?.desc || ''
-}
-
+// House rules are fixed (v2): official stacking, serial skip tokens,
+// draw-or-pass on the drawn card. The lobby no longer offers a mode pick.
 // A connected player is one we currently see in realtime presence. Self always
 // counts. Falls back to "connected" if presence hasn't reported anyone yet
 // (e.g. a peer on an older build that doesn't broadcast presence).
@@ -629,18 +601,14 @@ const friendlyError = computed(() => {
   return e
 })
 
-const currentModeDesc = computed(
-  () => stackingModes.find((x) => x.value === selectedStackingMode.value)?.desc || '',
-)
-
 async function handleCreateGame() {
   roomEnded.value = false
-  await mpStore.createGame(selectedStackingMode.value)
+  await mpStore.createGame()
 }
 
 async function handleQuickMatch() {
   roomEnded.value = false
-  await mpStore.quickMatch(selectedStackingMode.value)
+  await mpStore.quickMatch()
 }
 
 async function joinGame() {
@@ -661,9 +629,8 @@ async function startGame() {
 // Escape hatch from a dead waiting room — leave the room cleanly, then start a
 // local bot game so the player isn't stuck staring at an empty lobby.
 async function playBotInstead() {
-  const mode = mpStore.stackingMode
   await mpStore.leaveGame()
-  emit('playLocal', mode)
+  emit('playLocal')
 }
 
 async function confirmLeave() {

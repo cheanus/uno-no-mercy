@@ -38,7 +38,6 @@ const props = defineProps<{
   currentColor?: string
   message?: string
   messageStyle?: CSSProperties
-  stackingMode?: string
   turnLabel?: string
   turnIsMine?: boolean
   actionText?: string

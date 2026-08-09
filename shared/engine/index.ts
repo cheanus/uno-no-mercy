@@ -47,8 +47,6 @@ export {
     playCards,
     acceptSkipStack,
     applyCardEffect,
-    resolveDiscardAllTop,
-    selectDiscardAllTop,
     rotateActiveHands,
     swapHands,
     skipSwap,

@@ -51,7 +51,6 @@
       :current-color="store.currentColor"
       :message="gameMessage"
       :message-style="messageStyle"
-      :stacking-mode="store.stackingMode"
       :turn-label="turnLabel"
       :turn-is-mine="isMyTurn"
     />
@@ -109,6 +108,13 @@
           CAUGHT! {{ caughtTarget.name }} forgot UNO
         </button>
       </Transition>
+      <!-- House rule: a drawn playable card — play it (only that card) or pass. -->
+      <Transition name="catch-pop">
+        <div v-if="store.pendingDrawnPlayCard && isMyTurn" class="drawn-choice">
+          <button class="catch-btn" @click="store.playDrawnCard()">PLAY IT</button>
+          <button class="pass-btn" @click="store.passDrawnCard()">PASS</button>
+        </div>
+      </Transition>
       <!-- House rule: facing a skip stack — take the skips and pass the turn. -->
       <Transition name="catch-pop">
         <button
@@ -159,12 +165,6 @@
       @skip="store.skipSwap()"
     />
 
-    <DiscardAllPickerModal
-      v-if="store.turnState === 'CHOOSING_DISCARD_ALL_TOP' && isMyTurn"
-      :cards="store.pendingDiscardAllCards"
-      @select="(id: string) => store.selectDiscardAllTop(id)"
-    />
-
     <GameOverModal
       v-if="store.gameState === 'GAME_OVER'"
       :is-winner="isWinner"
@@ -210,7 +210,6 @@ import HandFan from './HandFan.vue'
 import CardPile from './CardPile.vue'
 import ColorPickerModal from './ColorPickerModal.vue'
 import PlayerSelectModal from './PlayerSelectModal.vue'
-import DiscardAllPickerModal from './DiscardAllPickerModal.vue'
 import GameBackground from './GameBackground.vue'
 import SurveillanceBar from './SurveillanceBar.vue'
 import SettingsButton from '../SettingsButton.vue'
@@ -244,16 +243,19 @@ const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string } | null>(nu
 function canPlayFromHand(card: CardType): boolean {
   if (!isMyTurn.value) return false
   if (store.actionInProgress) return false
+  // A drawn card decision window blocks hand plays entirely.
+  if (store.pendingDrawnPlayCard) return false
   if (store.turnState !== 'WAITING_FOR_ACTION' && store.turnState !== 'STACKING_SKIP') return false
   if (store.turnState === 'STACKING_SKIP' && card.type !== 'skip') return false
   if (!store.topCard) return false
-  return canPlayCard(card, store.topCard, store.currentColor, store.drawStack, store.stackingMode)
+  return canPlayCard(card, store.topCard, store.currentColor, store.drawStack)
 }
 
 // House-rule chaining: the other cards in the human's hand that share the
 // tapped card's chain family (same value / function / draw family).
 function chainSiblingsForHand(card: CardType): CardType[] {
   if (!isMyTurn.value) return []
+  if (store.pendingDrawnPlayCard) return []
   if (store.turnState !== 'WAITING_FOR_ACTION' && store.turnState !== 'STACKING_SKIP') return []
   if (store.turnState === 'STACKING_SKIP' && card.type !== 'skip') return []
   if (store.actionInProgress) return []
@@ -262,7 +264,7 @@ function chainSiblingsForHand(card: CardType): CardType[] {
   const hand = myPlayer.value?.hand ?? []
   return hand.filter(other =>
     other.id !== card.id &&
-    canChainCards([card, other], store.topCard!, store.currentColor, store.drawStack, store.stackingMode)
+    canChainCards([card, other], store.topCard!, store.currentColor, store.drawStack)
   )
 }
 
@@ -524,7 +526,10 @@ const gameMessage = computed(() => {
   if (store.turnState === 'STACKING_SKIP') {
     return isMyTurn.value
       ? `SKIP STACK +${store.skipStack} — PLAY A SKIP OR ACCEPT`
-      : `NEXT PLAYER FACES +${store.skipStack} SKIPS`
+      : `NEXT PLAYER FACES ${store.skipStack} SKIP TOKEN(S)`
+  }
+  if (store.pendingDrawnPlayCard && isMyTurn.value) {
+    return 'DREW A PLAYABLE CARD — PLAY IT OR PASS'
   }
   if (store.turnState === 'CHOOSING_PLAYER_TO_SWAP') return isMyTurn.value ? "SELECT PLAYER TO SWAP HANDS" : "BOT IS CHOOSING SWAP TARGET..."
   if (store.turnState === 'CHOOSING_ROULETTE_COLOR') return isMyTurn.value ? "INCOMING ROULETTE! CHOOSE YOUR FATE" : "ROULETTE INITIATED: WAITING FOR VICTIM..."
@@ -572,13 +577,8 @@ function triggerShake() {
 function drawCard() {
   if (!isMyTurn.value || store.turnState !== 'WAITING_FOR_ACTION') return
   if (store.actionInProgress) return
-  // Only allow drawing when no playable cards exist (except during draw stack)
-  if (store.drawStack === 0 && store.topCard && myPlayer.value) {
-    const hasPlayable = myPlayer.value.hand.some(c =>
-      canPlayCard(c, store.topCard!, store.currentColor, 0, store.stackingMode)
-    )
-    if (hasPlayable) return
-  }
+  // House rule v2: you may draw even with playable cards in hand — the drawn
+  // card can then be played (only it) or passed.
   soundEffects.playCardPick()
   store.drawCardsForCurrentPlayer()
 }
