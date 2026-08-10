@@ -22,6 +22,7 @@ import { useMultiplayerStore } from '../stores/multiplayerStore'
 import { useGameStore } from '../stores/gameStore'
 import { useAuthStore } from '../stores/authStore'
 import { canPlayCard } from '../utils/gameRules'
+import { canChainCards, getDrawValue } from '@engine'
 import type { Card, CardColor } from '../types/card'
 
 type Mode = 'lobby' | 'single' | 'multi'
@@ -64,15 +65,25 @@ Card types beyond classic UNO:
   - reverse: flips direction (acts as skip in a 2-player game).
   - discardAll: discard every card of the chosen color at once.
   - number 0: all hands rotate in the direction of play.
-  - number 7: swap your entire hand with a chosen opponent.
+  - number 7: swap your entire hand with a chosen opponent (mandatory).
   - wildColorRoulette: the next player draws until they hit the chosen color.
+
+House rules you get via multi_play:
+  - Chains: play 2+ same-value numbers (0/7 excluded), same-type skips/reverses/
+    skipEveryone, or same-draw-value draw cards in ONE move — effects stack.
+  - Dragon: a chain of 4+ number cards may use_dragon — draw up to 24 (one under
+    the mercy line) and play again. Risky: 24 is one draw away from elimination.
+  - Skip tokens: a skip stack travels one token per card; you may counter with
+    skip cards (reverse in 2p) or accept_skip_stack to eat ONE token.
 
 Tactics: dump big draw cards when an opponent is low; hold a 7-swap to offload a
 huge hand; keep a wild as an escape; and CALL UNO the moment you are about to be
-left with one card or you take a penalty.
+left with one card or you take a penalty. Chain cheap same-value numbers before
+an opponent goes out; save the Dragon for a hand you can win from 24.
 
 The play loop: call wait_for_turn, then get_state, then choose one of the actions
-in \`legal_moves\`, then repeat until the game is finished.`
+in \`legal_moves\` (or the chains in required_action.options.chains), then repeat
+until the game is finished.`
 
 export function registerMcpTools(pinia: Pinia): void {
     const mp = useMultiplayerStore(pinia)
@@ -145,6 +156,66 @@ export function registerMcpTools(pinia: Pinia): void {
         return myHand().filter((c) => canPlayCard(c, top, color, drawStack))
     }
 
+    // Skip-token gate: while STACKING_SKIP the only legal counters are skip
+    // cards (or reverses in a 2-player game) that still match the top card,
+    // plus accepting a token — mirrors the game-server gate exactly.
+    const inSkipGate = (): boolean => turnStateOf() === 'STACKING_SKIP'
+
+    const twoPlayers = (): boolean => {
+        if (mode() === 'multi') return (mp.gamePlayers ?? []).length === 2
+        if (mode() === 'single') return sp.players.filter((p) => !p.isEliminated).length === 2
+        return false
+    }
+
+    const counterPlays = (): Card[] => {
+        if (!inSkipGate()) return []
+        const top = topCard()
+        if (!top) return []
+        const { color } = ruleContext()
+        return myHand().filter(
+            (c) =>
+                (c.type === 'skip' || (twoPlayers() && c.type === 'reverse')) &&
+                canPlayCard(c, top, color, 0),
+        )
+    }
+
+    // Chain family of a card: number chains group by value; draw cards by their
+    // draw value (official single-stack: colored vs wild must also match, which
+    // canChainCards validates); skip/reverse/skipEveryone by type.
+    const chainFamilyKey = (c: Card): string => {
+        if (c.type === 'number') return `n${c.value}`
+        const dv = getDrawValue(c)
+        if (dv > 0) return `d${dv}`
+        return c.type
+    }
+
+    // Groups of 2+ chainable cards in hand (used to advertise chain moves to
+    // the agent; multi_play itself re-validates with canChainCards).
+    const chainGroups = (): Array<{ card_ids: string[]; top_card_id: string; can_dragon: boolean }> => {
+        if (!isMyTurn() || ['CHOOSING_PLAYER_TO_SWAP', 'CHOOSING_ROULETTE_COLOR', 'DEALING', 'ROULETTE_DRAWING'].includes(turnStateOf())) return []
+        const top = topCard()
+        if (!top) return []
+        const { color, drawStack } = ruleContext()
+        const stack = inSkipGate() ? 0 : drawStack
+        const byFamily = new Map<string, Card[]>()
+        for (const c of myHand()) {
+            const k = chainFamilyKey(c)
+            byFamily.set(k, [...(byFamily.get(k) ?? []), c])
+        }
+        const out: Array<{ card_ids: string[]; top_card_id: string; can_dragon: boolean }> = []
+        for (const group of byFamily.values()) {
+            if (group.length < 2) continue
+            if (!canChainCards(group, top, color, stack)) continue
+            const canDragon = group.length >= 4 && group.every((c) => c.type === 'number')
+            out.push({
+                card_ids: group.map((c) => c.id),
+                top_card_id: group[group.length - 1]!.id,
+                can_dragon: canDragon,
+            })
+        }
+        return out
+    }
+
     const opponents = (): Array<{ id: string; name: string; card_count: number | null }> => {
         if (mode() === 'multi') {
             const meId = mp.myPlayer?.user_id
@@ -185,6 +256,21 @@ export function registerMcpTools(pinia: Pinia): void {
             }
         }
         switch (ts) {
+            case 'STACKING_SKIP':
+                return {
+                    action: 'accept_skip_or_counter',
+                    options: {
+                        can_accept: true,
+                        counters: counterPlays().map((c) => ({
+                            id: c.id,
+                            color: c.color,
+                            type: c.type,
+                            value: c.value,
+                            needs_color: false,
+                        })),
+                        chains: chainGroups().map((g) => ({ ...g, needs_color: false })),
+                    },
+                }
             case 'CHOOSING_PLAYER_TO_SWAP':
                 return { action: 'choose_swap_target', options: { players: opponents() } }
             case 'CHOOSING_ROULETTE_COLOR':
@@ -202,6 +288,12 @@ export function registerMcpTools(pinia: Pinia): void {
                             type: c.type,
                             value: c.value,
                             needs_color: c.color === 'wild',
+                        })),
+                        chains: chainGroups().map((g) => ({
+                            ...g,
+                            needs_color: g.top_card_id
+                                ? myHand().find((c) => c.id === g.top_card_id)?.color === 'wild'
+                                : false,
                         })),
                         can_draw: true,
                     },
@@ -397,13 +489,81 @@ export function registerMcpTools(pinia: Pinia): void {
                 }
                 const top = topCard()
                 const { color, drawStack } = ruleContext()
-                if (!top || !canPlayCard(card, top, color, drawStack)) {
+                const legalHere = inSkipGate()
+                    ? (card.type === 'skip' || (twoPlayers() && card.type === 'reverse')) && canPlayCard(card, top!, color, 0)
+                    : canPlayCard(card, top!, color, drawStack)
+                if (!top || !legalHere) {
                     throw new Error('That card is not a legal play right now. See get_state.required_action.')
                 }
                 let chosen: CardColor | undefined
                 if (card.color === 'wild') chosen = requireColor(args.color)
                 if (mode() === 'multi') await mp.playCard(card, chosen)
                 else sp.playerActionPlayCard(card, chosen)
+                return buildState()
+            },
+        },
+        {
+            name: 'multi_play',
+            description:
+                'Play SEVERAL chainable cards from your hand as one chain action (house rule): same value for number cards (0/7 excluded), same type for skip/reverse/skipEveryone, same draw value for draw cards. Pass top_card_id (one of card_ids — the last card in the chain) and, when the chain top is a wild card, the color. Set use_dragon=true to turn a chain of 4+ number cards into a Dragon: draw up to 24 cards and keep the turn for one more play (winning immediately still wins; no-op if your hand is already at 24). get_state.required_action lists viable chains under options.chains.',
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    card_ids: { type: 'array', items: { type: 'string' }, minItems: 2, description: 'Two or more card ids from your hand, in play order.' },
+                    top_card_id: { type: 'string', description: 'The last card of the chain (its effect color/type resolves).' },
+                    color: { type: 'string', enum: COLORS, description: 'Required when the chain top is a wild card.' },
+                    use_dragon: { type: 'boolean', description: 'Dragon skill for 4+ number chains: draw to 24 and keep the turn.' },
+                },
+                required: ['card_ids', 'top_card_id'],
+            },
+            handler: async (args) => {
+                requireMyTurn()
+                const drawn = pendingDrawnPlayable()
+                if (drawn) throw new Error('A card you just drew can never be part of a chain — play or pass it first.')
+                if (!Array.isArray(args.card_ids) || args.card_ids.length < 2) {
+                    throw new Error('card_ids must be an array of at least 2 card ids from your hand.')
+                }
+                const cards = args.card_ids.map((id: unknown) => findInHand(String(id)))
+                const top = topCard()
+                if (!top) throw new Error('No top card — the game has not started.')
+                const { color, drawStack } = ruleContext()
+                const stack = inSkipGate() ? 0 : drawStack
+                // Gate mirror: while a skip stack is travelling, a chain may only
+                // counter with skip cards (or reverses in 2p).
+                const firstLegal = inSkipGate()
+                    ? (cards[0]!.type === 'skip' || (twoPlayers() && cards[0]!.type === 'reverse')) &&
+                      canPlayCard(cards[0]!, top, color, 0)
+                    : canPlayCard(cards[0]!, top, color, drawStack)
+                if (!firstLegal) {
+                    throw new Error('The first card of the chain is not a legal play right now. See get_state.required_action.')
+                }
+                if (!canChainCards(cards, top, color, stack)) {
+                    throw new Error('Those cards do not form a legal chain in this situation. See get_state.required_action.chains.')
+                }
+                const topCardId = String(args.top_card_id)
+                const chainTop = cards.find((c) => c.id === topCardId)
+                if (!chainTop) throw new Error('top_card_id must be one of the card_ids.')
+                const useDragon = args.use_dragon === true
+                if (useDragon && (cards.length < 4 || cards.some((c) => c.type !== 'number'))) {
+                    throw new Error('use_dragon requires a chain of 4+ number cards (0/7 cannot chain).')
+                }
+                let chosen: CardColor | undefined
+                if (chainTop.color === 'wild') chosen = requireColor(args.color)
+                if (mode() === 'multi') await mp.multiPlayCardAll(cards, topCardId, chosen, useDragon)
+                else sp.playerActionMultiPlay(cards, topCardId, chosen, useDragon)
+                return buildState()
+            },
+        },
+        {
+            name: 'accept_skip_stack',
+            description:
+                'Accept ONE skip token when a skip stack is travelling to you (STACKING_SKIP). Your turn passes; remaining tokens keep travelling. The alternative is to counter with a skip card (or a reverse in 2p) via play_card / multi_play.',
+            inputSchema: noArgs,
+            handler: async () => {
+                requireMyTurn()
+                if (!inSkipGate()) throw new Error('No skip stack is pending on you right now.')
+                if (mode() === 'multi') await mp.acceptSkipStack()
+                else sp.acceptSkipStack()
                 return buildState()
             },
         },
@@ -473,7 +633,7 @@ export function registerMcpTools(pinia: Pinia): void {
             },
         },
         {
-            name: 'call_uno',
+            name: 'set_roulette_color',
             description: 'Choose the target color when you are the victim of a wild color roulette.',
             inputSchema: {
                 type: 'object',
@@ -526,8 +686,11 @@ export function registerMcpTools(pinia: Pinia): void {
         if (m === 'multi' && mp.currentGame?.status === 'waiting') names.push('start_multiplayer_game')
         const { action } = requiredAction()
         switch (action) {
+            case 'accept_skip_or_counter':
+                names.push('play_card', 'multi_play', 'accept_skip_stack')
+                break
             case 'play_or_draw':
-                names.push('play_card', 'draw_card')
+                names.push('play_card', 'multi_play', 'draw_card')
                 if (shouldCallUno()) names.push('call_uno')
                 break
             case 'play_or_pass_drawn':
