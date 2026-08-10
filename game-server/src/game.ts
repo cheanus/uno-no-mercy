@@ -169,12 +169,24 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
                 if (action.cardId !== game.pendingDrawnPlayableCardId) return invalid
                 game.pendingDrawnPlayableCardId = null
             }
-            const res = engine.playCard(s, userId, action.cardId, { selectedColor: action.chosenColor })
+            // Discard All dump (house rule): an optional subset of the
+            // same-colored hand cards to take with it. Every id must be in the
+            // hand and match the DA's color; anything else is a bad intent.
+            let dump: string[] | undefined
+            if (action.discardAllDump !== undefined) {
+                if (!Array.isArray(action.discardAllDump) || card.type !== 'discardAll') return invalid
+                dump = action.discardAllDump
+                const handRip = engine.currentPlayer(s)
+                if (!handRip) return invalid
+                const handIds = new Set(handRip.hand.filter(c => c.color === card.color).map(c => c.id))
+                if (dump.some(id => !handIds.has(id))) return invalid
+            }
+            const res = engine.playCard(s, userId, action.cardId, { selectedColor: action.chosenColor, discardAllDump: dump })
             if (!res.ok) return invalid
             return {
                 ok: true,
                 events: [
-                    { t: 'CARD_PLAYED', by: userId, card, chosenColor: action.chosenColor },
+                    { t: 'CARD_PLAYED', by: userId, card, chosenColor: action.chosenColor, discardAllDump: dump },
                     ...translateEngineEvents(res.events),
                 ],
             }

@@ -652,18 +652,18 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
     // --- Game intents ---
 
-    async function playCard(card: Card, selectedColor?: CardColor) {
+    async function playCard(card: Card, selectedColor?: CardColor, discardAllDump?: string[]) {
         if (!isMyTurn.value || actionInProgress.value) return
         actionInProgress.value = true
         suppressDiscardSlam.value = true
         // A freshly drawn playable card is the only playable card while it's
         // pending — clearing it lets the honored PLAY_CARD through and tells
         // the view the decision window is over.
-        sendIntent({ kind: 'PLAY_CARD', cardId: card.id, chosenColor: selectedColor }, {
+        sendIntent({ kind: 'PLAY_CARD', cardId: card.id, chosenColor: selectedColor, discardAllDump }, {
             // Optimistic echo: the card leaves the hand and lands on the pile
             // now; the authoritative snapshot confirms (or the error rolls back).
             optimistic: (v) => {
-                if (v.you) v.you.hand = v.you.hand.filter(c => c.id !== card.id)
+                if (v.you) v.you.hand = v.you.hand.filter(c => c.id !== card.id && !(discardAllDump?.includes(c.id)))
                 v.discardTop = card
                 if (card.type !== 'wildColorRoulette') {
                     v.currentColor = card.color === 'wild' ? (selectedColor ?? v.currentColor) : card.color

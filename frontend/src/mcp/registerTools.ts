@@ -469,12 +469,13 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'play_card',
             description:
-                'Play a card from your hand by id. For wild cards you must also pass a color. The move is rejected if it is not in your current legal moves.',
+                'Play a card from your hand by id. For wild cards you must also pass a color. The move is rejected if it is not in your current legal moves. For a discardAll card you may pass discard_all_dump: the ids of the SAME-COLORED hand cards to discard along with it (any subset; empty list = the discardAll goes out alone; omit it = take every same-colored card).',
             inputSchema: {
                 type: 'object',
                 properties: {
                     card_id: { type: 'string' },
                     color: { type: 'string', enum: COLORS, description: 'Required for wild cards.' },
+                    discard_all_dump: { type: 'array', items: { type: 'string' }, description: 'Same-colored hand card ids to dump along with a discardAll (subset, optional).' },
                 },
                 required: ['card_id'],
             },
@@ -497,8 +498,19 @@ export function registerMcpTools(pinia: Pinia): void {
                 }
                 let chosen: CardColor | undefined
                 if (card.color === 'wild') chosen = requireColor(args.color)
-                if (mode() === 'multi') await mp.playCard(card, chosen)
-                else sp.playerActionPlayCard(card, chosen)
+                let dump: string[] | undefined
+                if (args.discard_all_dump !== undefined) {
+                    if (card.type !== 'discardAll' || !Array.isArray(args.discard_all_dump)) {
+                        throw new Error('discard_all_dump applies only to a discardAll card.')
+                    }
+                    dump = args.discard_all_dump.map((id: unknown) => String(id))
+                    const sameColorIds = new Set(myHand().filter(c => c.color === card.color).map(c => c.id))
+                    if (dump.some(id => !sameColorIds.has(id))) {
+                        throw new Error('discard_all_dump may only contain same-colored cards from your hand.')
+                    }
+                }
+                if (mode() === 'multi') await mp.playCard(card, chosen, dump)
+                else sp.playerActionPlayCard(card, chosen, dump)
                 return buildState()
             },
         },

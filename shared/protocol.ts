@@ -11,7 +11,7 @@ export interface PresencePlayer {
 // --- Intents: what a client may ask the authoritative room to do ---
 
 export type IntentAction =
-    | { kind: 'PLAY_CARD'; cardId: string; chosenColor?: CardColor }
+    | { kind: 'PLAY_CARD'; cardId: string; chosenColor?: CardColor; discardAllDump?: string[] }
     | { kind: 'MULTI_PLAY_CARD'; cardIds: string[]; topCardId: string; chosenColor?: CardColor; useDragon?: boolean }
     | { kind: 'DRAW' }
     | { kind: 'ACCEPT_SKIP_STACK' }

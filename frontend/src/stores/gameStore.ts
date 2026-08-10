@@ -394,12 +394,11 @@ export const useGameStore = defineStore('game', () => {
         penalizeForgottenUno(targetId)
     }
 
-    function playCard(playerId: string, card: Card, selectedColor?: CardColor) {
+    function playCard(playerId: string, card: Card, selectedColor?: CardColor, discardAllDump?: string[]) {
         const player = players.value.find(p => p.id === playerId)
         if (!player) return
 
-        // v2: Discard All resolves synchronously — no top-card pick ever.
-        const res = engine.playCard(engineState, playerId, card.id, { selectedColor, rng: hostRng })
+        const res = engine.playCard(engineState, playerId, card.id, { selectedColor, rng: hostRng, discardAllDump })
         if (!res.ok) return
 
         // Apply events before setting lastPlay: its watcher is flush:'sync'
@@ -600,10 +599,10 @@ export const useGameStore = defineStore('game', () => {
         discardPile.value = []
     }
 
-    function playerActionPlayCard(card: Card, selectedColor?: CardColor) {
+    function playerActionPlayCard(card: Card, selectedColor?: CardColor, discardAllDump?: string[]) {
         if (!currentPlayer.value) return
         actionInProgress.value = true
-        playCard(currentPlayer.value.id, card, selectedColor)
+        playCard(currentPlayer.value.id, card, selectedColor, discardAllDump)
     }
 
     // House rule: play several chainable cards as one action via the engine.

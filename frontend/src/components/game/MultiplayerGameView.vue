@@ -141,12 +141,20 @@
     <div class="animation-layer" ref="animationLayer"></div>
 
     <!-- Color Picker Modal (for regular Wild cards) -->
-    <ColorPickerModal 
+    <ColorPickerModal
       v-if="showColorPicker"
       title="WILD CARD"
       subtitle="CHOOSE COLOR"
       :color-counts="myColorCounts"
       @select="handleColorSelect"
+    />
+
+    <!-- Discard All (house rule): pick which same-colored hand cards ride along. -->
+    <DiscardAllPickerModal
+      :open="showDiscardAllPicker"
+      :card="pendingDiscardAll"
+      :same-color-cards="discardAllSameColorCards"
+      @confirm="handleDiscardAllDump"
     />
 
     <!-- Roulette Color Picker Modal (for victim choosing color) -->
@@ -271,6 +279,7 @@ import CardPile from './CardPile.vue'
 import HandFan from './HandFan.vue'
 import OpponentChip from './OpponentChip.vue'
 import ColorPickerModal from './ColorPickerModal.vue'
+import DiscardAllPickerModal from './DiscardAllPickerModal.vue'
 import PlayerSelectModal from './PlayerSelectModal.vue'
 import GameBackground from './GameBackground.vue'
 import SurveillanceBar from './SurveillanceBar.vue'
@@ -314,6 +323,13 @@ const { animateFlyingCard, animateDrawCardsStaggered, killAllFlyingCards } = use
 const isShakeActive = ref(false)
 const showColorPicker = ref(false)
 const pendingCard = ref<Card | null>(null)
+// Discard All (house rule): pick a SUBSET of the same-colored hand cards to
+// dump with the DA. Stashed while the picker is open.
+const showDiscardAllPicker = ref(false)
+const pendingDiscardAll = ref<Card | null>(null)
+const discardAllSameColorCards = computed<Card[]>(
+  () => (myHand.value ?? []).filter(c => c.color === pendingDiscardAll.value?.color),
+)
 // House-rule chaining: cards + top-card id stashed while the human picks the
 // wild color for the chain's top card (mirrors pendingCard).
 const pendingMulti = ref<{ cards: Card[]; topCardId: string; useDragon?: boolean } | null>(null)
@@ -588,6 +604,8 @@ watch([gameStatus, opponentLeft], () => {
     showColorPicker.value = false
     pendingCard.value = null
     pendingMulti.value = null
+    showDiscardAllPicker.value = false
+    pendingDiscardAll.value = null
   }
 })
 
@@ -604,6 +622,8 @@ watch(() => mpStore.selfEliminated, (ko) => {
   showColorPicker.value = false
   pendingCard.value = null
   pendingMulti.value = null
+  showDiscardAllPicker.value = false
+  pendingDiscardAll.value = null
   isShakeActive.value = true
   setTimeout(() => { isShakeActive.value = false }, 500)
   soundEffects.playSpecialCard()
@@ -828,18 +848,36 @@ onMounted(async () => {
 
 async function handlePlayCard(card: Card) {
   if (!isMyTurn.value) return
-  
+
   // Check if wild card needs color selection
   if (card.color === 'wild' && card.type !== 'wildColorRoulette') {
     pendingCard.value = card
     showColorPicker.value = true
     return
   }
-  
+
+  // Discard All (house rule): pick which same-colored cards ride along — any
+  // subset, or none. Only when there are same-colored hand cards to choose.
+  const same = (myHand.value ?? []).filter(c => c.color === card.color)
+  if (card.type === 'discardAll' && same.length > 0) {
+    pendingDiscardAll.value = card
+    showDiscardAllPicker.value = true
+    return
+  }
+
   // HandFan fires the throw sound; the topCard watcher fires land/special.
   mpStore.suppressDiscardSlam = true
   triggerOwnSkipEveryone(card)
   await mpStore.playCard(card)
+}
+
+function handleDiscardAllDump(dumpIds: string[]) {
+  const card = pendingDiscardAll.value
+  pendingDiscardAll.value = null
+  showDiscardAllPicker.value = false
+  if (!card) return
+  mpStore.suppressDiscardSlam = true
+  void mpStore.playCard(card, undefined, dumpIds)
 }
 
 // Predicate handed to HandFan so it can style/gate cards without owning game state.

@@ -132,6 +132,8 @@ export interface PlayCardOpts {
     rng?: Rng
     /** «龙» (house rule): opt into the Dragon skill on a 4+ number card chain. */
     useDragon?: boolean
+    /** Discard All (house rule): which same-colored hand cards to take with it. */
+    discardAllDump?: string[]
 }
 
 export interface PlayResult {
@@ -166,14 +168,16 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
         s.currentColor = card.color
     }
 
-    // Counted before the effect runs, and after the played card is already out
-    // of the hand: a Discard All whose colour is unique in the hand has nothing
-    // left to dump, and handleDiscardAll is then a no-op.
+    // Discard All (house rule): pick which SAME-COLORED hand cards ride along
+    // with the played card — any subset, or none (empty dump = just the DA
+    // itself). Undefined preserves the classic all-of-them dump. Counted after
+    // the played card is already out of the hand.
+    const daColor = opts.discardAllDump && card.type === 'discardAll' ? new Set(opts.discardAllDump) : null
     const discardAllMatches = card.type === 'discardAll'
-        ? player.hand.filter(c => c.color === card.color).length
+        ? player.hand.filter(c => c.color === card.color && (!daColor || daColor.has(c.id))).length
         : 0
 
-    applyCardEffect(s, card, ev)
+    applyCardEffect(s, card, ev, opts.discardAllDump)
 
     // Discard All: resolution owns the bulk discard. A dump that empties the
     // hand wins right there (no UNO call expected for a pseudo-play dump);
@@ -406,7 +410,7 @@ export function playCards(
     return { ok: true, events: ev }
 }
 
-export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[]): void {
+export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[], discardAllDump?: string[]): void {
     // Apply draw stack (except roulette)
     const drawVal = getDrawValue(card)
     if (drawVal > 0 && card.type !== 'wildColorRoulette') {
@@ -448,7 +452,7 @@ export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[]): 
             advanceTurn(s, ev)
             return
         case 'discardAll':
-            handleDiscardAll(s, card)
+            handleDiscardAll(s, card, discardAllDump)
             return
         default:
             return
@@ -476,11 +480,17 @@ function handleReverse(s: EngineState, card: Card, ev: EngineEvent[]): void {
     }
 }
 
-function handleDiscardAll(s: EngineState, card: Card): void {
+function handleDiscardAll(s: EngineState, card: Card, dumpIds?: string[]): void {
     const player = currentPlayer(s)
     if (!player) return
 
-    const toDiscard = player.hand.filter(c => c.color === card.color)
+    // House rule: a dump picks a SUBSET of the same-colored hand cards (any
+    // subset, possibly none). Undefined keeps the classic all-of-them dump.
+    let toDiscard = player.hand.filter(c => c.color === card.color)
+    if (dumpIds) {
+        const set = new Set(dumpIds)
+        toDiscard = toDiscard.filter(c => set.has(c.id))
+    }
     if (toDiscard.length === 0) return
 
     // The Discard All card itself stays on top: colour-matching hand cards go

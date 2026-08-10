@@ -234,6 +234,57 @@ describe('playCard', () => {
         expect(s.currentPlayerIndex).toBe(1)
     })
 
+    it('«discard-all dump»: only the chosen same-colour subset rides along', () => {
+        const discallRed = card('c-da', 'red', 'discardAll')
+        const r3 = card('c-r3', 'red', 'number', 3)
+        const r9 = card('c-r9', 'red', 'number', 9)
+        const blue3 = card('c-b3', 'blue', 'number', 3)
+        const s = makeState({
+            players: [player('p-0', 'You', [discallRed, r3, r9, blue3]), player('p-1', 'B1')],
+        })
+
+        const res = playCard(s, 'p-0', 'c-da', { discardAllDump: ['c-r3'] })
+
+        expect(res.ok).toBe(true)
+        // Only the picked red card goes; the other red stays in the hand.
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-r9', 'c-b3'])
+        // DA still owns the top of the pile and the live color.
+        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('c-da')
+        expect(s.currentColor).toBe('red')
+        expect(s.currentPlayerIndex).toBe(1)
+    })
+
+    it('«discard-all dump»: an empty dump sends the DA out alone', () => {
+        const discallRed = card('c-da', 'red', 'discardAll')
+        const r3 = card('c-r3', 'red', 'number', 3)
+        const blue3 = card('c-b3', 'blue', 'number', 3)
+        const s = makeState({
+            players: [player('p-0', 'You', [discallRed, r3, blue3]), player('p-1', 'B1')],
+        })
+
+        const res = playCard(s, 'p-0', 'c-da', { discardAllDump: [] })
+
+        expect(res.ok).toBe(true)
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-r3', 'c-b3'])
+        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('c-da')
+    })
+
+    it('«discard-all dump»: non-matching or foreign ids are ignored', () => {
+        const discallRed = card('c-da', 'red', 'discardAll')
+        const r3 = card('c-r3', 'red', 'number', 3)
+        const blue3 = card('c-b3', 'blue', 'number', 3)
+        const s = makeState({
+            players: [player('p-0', 'You', [discallRed, r3, blue3]), player('p-1', 'B1')],
+        })
+
+        const res = playCard(s, 'p-0', 'c-da', { discardAllDump: ['c-r3', 'c-b3', 'ghost'] })
+
+        expect(res.ok).toBe(true)
+        // Blue is a different colour: never dumped even when listed; ghost is
+        // not in hand; only the red subset counts.
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual(['c-b3'])
+    })
+
     it('keeps the turn after Skip Everyone and reports PLAY_AGAIN', () => {
         const skipAll = card('c-se', 'red', 'skipEveryone')
         const s = makeState({

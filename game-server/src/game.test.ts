@@ -108,6 +108,43 @@ describe('MULTI_PLAY_CARD', () => {
     })
 })
 
+describe('PLAY_CARD discard-all dump', () => {
+    it('takes only the chosen same-coloured subset', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const da = card('da', 'red', 'discardAll')
+        const r3 = card('r3', 'red', 'number', 3)
+        const r9 = card('r9', 'red', 'number', 9)
+        rig(game, [da, r3, r9], card('top9', 'red', 'number', 9), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'da', discardAllDump: ['r3'] })
+
+        expect(res.ok).toBe(true)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r9'])
+        expect(engine.topCard(game.engine)!.id).toBe('da')
+    })
+
+    it('rejects a dump that names cards outside the DA colour', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const da = card('da', 'red', 'discardAll')
+        const blue3 = card('b3', 'blue', 'number', 3)
+        rig(game, [da, blue3], card('top9', 'red', 'number', 9), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'da', discardAllDump: ['b3'] })
+
+        expect(res.ok).toBe(false)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['da', 'b3'])
+    })
+
+    it('rejects a dump on a non-discardAll card', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'r5', discardAllDump: [] })
+
+        expect(res.ok).toBe(false)
+    })
+})
+
 describe('ACCEPT_SKIP_STACK', () => {
     it('accepts ONE skip token, reports it, and leaves the rest travelling', () => {
         const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])

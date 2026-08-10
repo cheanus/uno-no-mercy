@@ -158,6 +158,14 @@
       @select="handleWildColorSelect"
     />
 
+    <!-- Discard All (house rule): pick which same-colored hand cards ride along. -->
+    <DiscardAllPickerModal
+      :open="showDiscardAllPicker"
+      :card="pendingDiscardAll"
+      :same-color-cards="discardAllSameColorCards"
+      @confirm="handleDiscardAllDump"
+    />
+
     <PlayerSelectModal
       v-if="store.turnState === 'CHOOSING_PLAYER_TO_SWAP' && isMyTurn"
       :eligible-players="store.players.filter(p => !p.isEliminated && p.id !== myPlayerId)"
@@ -208,6 +216,7 @@ import OpponentChip from './OpponentChip.vue'
 import HandFan from './HandFan.vue'
 import CardPile from './CardPile.vue'
 import ColorPickerModal from './ColorPickerModal.vue'
+import DiscardAllPickerModal from './DiscardAllPickerModal.vue'
 import PlayerSelectModal from './PlayerSelectModal.vue'
 import GameBackground from './GameBackground.vue'
 import SurveillanceBar from './SurveillanceBar.vue'
@@ -233,6 +242,13 @@ const myPlayerId = 'p-0'
 // HandFan stays store-agnostic. HandFan flings + emits 'play'; we own the store.
 const showColorPicker = ref(false)
 const pendingWildCard = ref<CardType | null>(null)
+// Discard All (house rule): the human picks a SUBSET of the same-colored hand
+// cards to dump with the DA. Stashed while the picker is open.
+const showDiscardAllPicker = ref(false)
+const pendingDiscardAll = ref<CardType | null>(null)
+const discardAllSameColorCards = computed<CardType[]>(
+  () => (myPlayer.value?.hand ?? []).filter(c => c.color === pendingDiscardAll.value?.color),
+)
 // House-rule chaining: cards + top-card id stashed while the human picks the
 // wild color for the chain's top card (mirrors pendingWildCard).
 const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string; useDragon?: boolean } | null>(null)
@@ -277,8 +293,25 @@ function handlePlayFromHand(card: CardType) {
     showColorPicker.value = true
     return
   }
+  // Discard All (house rule): pick which same-colored cards ride along — any
+  // subset, or none. Only when there are same-colored hand cards to choose.
+  const same = (myPlayer.value?.hand ?? []).filter(c => c.color === card.color)
+  if (card.type === 'discardAll' && same.length > 0) {
+    pendingDiscardAll.value = card
+    showDiscardAllPicker.value = true
+    return
+  }
   store.suppressDiscardSlam = true
   store.playerActionPlayCard(card)
+}
+
+function handleDiscardAllDump(dumpIds: string[]) {
+  const card = pendingDiscardAll.value
+  pendingDiscardAll.value = null
+  showDiscardAllPicker.value = false
+  if (!card) return
+  store.suppressDiscardSlam = true
+  store.playerActionPlayCard(card, undefined, dumpIds)
 }
 
 function handleMultiPlayFromHand(cards: CardType[], topCardId: string, useDragon = false) {
@@ -316,6 +349,10 @@ watch(() => [store.turnState, store.currentPlayerIndex, store.gameState], () => 
     showColorPicker.value = false
     pendingWildCard.value = null
     pendingMultiPlay.value = null
+  }
+  if (showDiscardAllPicker.value && (!isMyTurn.value || store.gameState === 'GAME_OVER')) {
+    showDiscardAllPicker.value = false
+    pendingDiscardAll.value = null
   }
 })
 
