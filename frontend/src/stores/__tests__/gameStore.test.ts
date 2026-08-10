@@ -21,6 +21,7 @@ vi.mock('../../composables/useSoundEffects', () => ({
 }))
 
 import { useGameStore } from '../gameStore'
+import { canPlayCard } from '../../utils/gameRules'
 import type { Card, Player } from '../../types/card'
 
 function makePlayer(id: string, name: string, hand: Card[] = []): Player {
@@ -211,6 +212,38 @@ describe('single-player rule fixes', () => {
         expect(store.discardPile[store.discardPile.length - 1]).toEqual(discallRed)
         // Both red cards are gone; only the non-matching blue card remains.
         expect(store.players[0]!.hand.map(c => c.id)).toEqual(['c-b3'])
+    })
+})
+
+describe('2p wildReverseDraw4 self-target (stack-out window)', () => {
+    it('releases the action guard so the human can answer their own stack with a draw10', () => {
+        const store = useGameStore()
+        const wrd4: Card = { id: 'c-wrd4', color: 'wild', type: 'wildReverseDraw4' }
+        const draw10: Card = { id: 'c-d10', color: 'wild', type: 'draw10' }
+        const bot = makePlayer('p-1', 'Bot')
+        bot.isBot = true
+        store.players = [makePlayer('p-0', 'You', [wrd4, draw10, red5]), bot]
+        store.gameState = 'PLAYING'
+        store.currentPlayerIndex = 0
+        store.direction = -1
+        // The bot led a +4 — the stack sits on the human.
+        store.discardPile = [{ id: 'c-b4', color: 'blue', type: 'draw4' }]
+        store.currentColor = 'blue'
+        store.drawStack = 4
+        store.turnState = 'WAITING_FOR_ACTION'
+
+        // The human answers the stack with the WRD4 and names a color.
+        store.playerActionPlayCard(wrd4, 'green')
+
+        // 2p WRD4 self-target: the turn stays on the human with a bigger stack…
+        expect(store.currentPlayerIndex).toBe(0)
+        expect(store.turnState).toBe('WAITING_FOR_ACTION')
+        expect(store.drawStack).toBe(8)
+        // …and the action guard must release so they can stack out. Pre-fix it
+        // stayed latched (the engine emitted no TURN_ADVANCED/PLAY_AGAIN), so
+        // GameView blocked every follow-up play — the +10 in the bug report.
+        expect(store.actionInProgress).toBe(false)
+        expect(canPlayCard(draw10, store.topCard!, store.currentColor, store.drawStack)).toBe(true)
     })
 })
 

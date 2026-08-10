@@ -916,7 +916,7 @@ describe('playCards', () => {
 })
 
 describe('wildReverseDraw4 parity in 2 players', () => {
-    it('an ODD chain faces the stack itself (self-target)', () => {
+    it('an ODD chain faces the stack itself (self-target) and reports PLAY_AGAIN', () => {
         const s = makeState({
             players: [player('p-0', 'You', [card('w4', 'wild', 'wildReverseDraw4'), red5]), player('p-1', 'B1')],
         })
@@ -927,6 +927,25 @@ describe('wildReverseDraw4 parity in 2 players', () => {
         expect(s.currentPlayerIndex).toBe(0)
         expect(s.drawStack).toBe(4)
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        // The turn stays with the player — hosts release action guards on
+        // PLAY_AGAIN (a missing event here used to soft-lock single-player).
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(true)
+        expect(res.events.some(e => e.t === 'TURN_ADVANCED')).toBe(false)
+    })
+
+    it('an ODD chain via multi-play self-targets and reports PLAY_AGAIN', () => {
+        const s = makeState({
+            players: [player('p-0', 'You', [card('w4', 'wild', 'wildReverseDraw4'), red5]), player('p-1', 'B1')],
+        })
+
+        const res = playCards(s, 'p-0', ['w4'], 'w4')
+
+        expect(res.ok).toBe(true)
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.drawStack).toBe(4)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(true)
+        expect(res.events.some(e => e.t === 'TURN_ADVANCED')).toBe(false)
     })
 
     it('an EVEN chain returns the direction so the opponent faces the stack', () => {

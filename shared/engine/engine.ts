@@ -223,8 +223,13 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
     // skipping the advance keeps the current player holding drawStack=4.
     const selfTargets = card.type === 'wildReverseDraw4' && s.players.length === 2
 
-    if (card.type !== 'skipEveryone') {
-        if (!selfTargets && (s.turnState === 'WAITING_FOR_ACTION' || s.turnState === 'ROULETTE_DRAWING' || s.turnState === 'CHOOSING_ROULETTE_COLOR')) {
+    if (selfTargets) {
+        // The turn stays with the current player — report PLAY_AGAIN exactly
+        // like Skip Everyone, so hosts release action guards and the player
+        // can stack out or eat the stack.
+        ev.push({ t: 'PLAY_AGAIN' })
+    } else if (card.type !== 'skipEveryone') {
+        if (s.turnState === 'WAITING_FOR_ACTION' || s.turnState === 'ROULETTE_DRAWING' || s.turnState === 'CHOOSING_ROULETTE_COLOR') {
             advanceTurn(s, ev)
         }
     } else {
@@ -394,6 +399,13 @@ export function playCards(
     if (!effectAdvanced && !selfTarget
         && (s.turnState === 'WAITING_FOR_ACTION' || s.turnState === 'ROULETTE_DRAWING' || s.turnState === 'CHOOSING_ROULETTE_COLOR')) {
         advanceTurn(s, ev)
+    }
+
+    if (selfTarget) {
+        // 2p WRD4 self-target (odd chain): the current player faces their own
+        // stack — report PLAY_AGAIN like a single self-target play, so hosts
+        // release action guards and the player can stack out or eat.
+        ev.push({ t: 'PLAY_AGAIN' })
     }
 
     return { ok: true, events: ev }
