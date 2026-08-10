@@ -54,6 +54,7 @@ export {
     finishRouletteTurn,
     penalizeUnoDraws,
     drawFirstDiscard,
+    resolveDealerWildColor,
 } from './engine'
 
 export type { PlayCardOpts, PlayResult, RouletteOutcome } from './engine'

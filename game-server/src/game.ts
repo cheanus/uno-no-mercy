@@ -273,6 +273,15 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             return { ok: true, events }
         }
 
+        case 'CHOOSE_DEALER_WILD_COLOR': {
+            // The dealer names the colour for a wild opening discard; the
+            // engine then seats the player facing the stack. applyIntent's
+            // current-player check already pins this to the dealer.
+            const ev: EngineEvent[] = []
+            if (!engine.resolveDealerWildColor(s, action.color)) return invalid
+            return { ok: true, events: translateEngineEvents(ev) }
+        }
+
         case 'SWAP_HANDS': {
             const ev: EngineEvent[] = []
             const target = s.players.find(p => p.id === action.targetUserId)
@@ -402,6 +411,13 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
         }
         if (s.turnState === 'CHOOSING_ROULETTE_COLOR') {
             const res = applyIntent(game, userId, { kind: 'SET_ROULETTE_COLOR', color: engine.getWildCardColor(hand) })
+            out.push(...res.events)
+            if (!res.ok) break
+            continue
+        }
+        if (s.turnState === 'CHOOSING_DEALER_WILD_COLOR') {
+            // An absent dealer lets the engine pick the colour for the opener.
+            const res = applyIntent(game, userId, { kind: 'CHOOSE_DEALER_WILD_COLOR', color: engine.getWildCardColor(hand) })
             out.push(...res.events)
             if (!res.ok) break
             continue

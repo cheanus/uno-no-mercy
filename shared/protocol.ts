@@ -17,6 +17,7 @@ export type IntentAction =
     | { kind: 'ACCEPT_SKIP_STACK' }
     | { kind: 'PASS_TURN' }
     | { kind: 'SET_ROULETTE_COLOR'; color: CardColor }
+    | { kind: 'CHOOSE_DEALER_WILD_COLOR'; color: CardColor }
     | { kind: 'SWAP_HANDS'; targetUserId: string }
     | { kind: 'CALL_UNO' }
     | { kind: 'CATCH_UNO'; targetUserId: string }

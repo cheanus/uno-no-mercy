@@ -756,6 +756,11 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         sendIntent({ kind: 'SET_ROULETTE_COLOR', color })
     }
 
+    // House rule: the dealer names the colour for a wild opening discard.
+    async function chooseDealerWildColor(color: CardColor) {
+        sendIntent({ kind: 'CHOOSE_DEALER_WILD_COLOR', color })
+    }
+
     // Decline the freshly drawn playable card — the turn passes.
     async function passTurn() {
         if (!pendingDrawnPlayableCard.value) return
@@ -813,6 +818,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         drawCard,
         swapHands,
         setRouletteColor,
+        chooseDealerWildColor,
         passTurn,
         callUno,
         kickPlayer,

@@ -635,44 +635,49 @@ export function penalizeUnoDraws(s: EngineState, playerId: string, count: number
  *  - numbers: 0 rotates every hand; 7 makes the DEALER pick a player and swap
  *    hands (mandatory — they have a real hand); others do nothing;
  *  - skip: the dealer's next player (seat 0) is skipped;
- *  - reverse: 3+ players flip direction; 2p acts as a skip token on seat 0;
- *  - draw cards: seat 0 faces the stack (WRD4 also flips direction; in 2p the
- *    dealer faces their own +4 per the house-rule self-target);
+ *  - reverse: 3+ players flip direction and the dealer's next player in the
+ *    NEW direction opens (the original first player may no longer be first);
+ *    2p acts as a skip token on seat 0;
+ *  - draw 2/4 (coloured): seat 0 faces the stack;
+ *  - wild draws (draw6/draw10/WRD4): the DEALER names the colour first
+ *    (interactive — resolveDealerWildColor picks the seat afterwards);
  *  - skipEveryone: everyone else is skipped and the dealer keeps the turn,
  *    so the dealer (seat 1) plays a real card first;
  *  - discardAll: the dealer may dump same-coloured hand cards — treated as
  *    "no dump" for the opener; seat 0 plays onto its colour;
- *  - wildColorRoulette: seat 0 is the victim — names the colour and draws;
- *  - other wilds: the dealer names the colour (auto random pick; no UI step).
+ *  - wildColorRoulette: seat 0 is the victim — names the colour and draws.
  */
 export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = Math.random): Card | undefined {
     const firstCard = drawCardFromDeck(s, ev, rng)
     if (!firstCard) return undefined
 
     s.discardPile.push(firstCard)
-    if (firstCard.color === 'wild' && firstCard.type !== 'wildColorRoulette') {
-        // Dealer names the colour for wild draws (roulette colour is chosen by
-        // the victim later). Auto random pick — no opening UI step.
-        const wildColors: CardColor[] = ['red', 'blue', 'green', 'yellow']
-        s.currentColor = wildColors[Math.floor(rng() * wildColors.length)] ?? 'red'
-    } else {
-        s.currentColor = firstCard.color
-    }
-
     if (firstCard.type === 'number') {
+        s.currentColor = firstCard.color
         if (firstCard.value === 0) {
             // Dealer plays a 0: every real player passes their hand down.
             rotateActiveHands(s)
         } else if (firstCard.value === 7) {
             // Dealer plays a 7: they must swap hands with a chosen player.
             // Turn sits on the dealer until the swap resolves (then advances
-            // to seat 0 via swapHands).
+            // via swapHands).
             s.currentPlayerIndex = s.dealerIndex
             s.turnState = 'CHOOSING_PLAYER_TO_SWAP'
             s.swapInitiatorId = s.players[s.dealerIndex]?.id ?? null
         }
         return
     }
+
+    if (firstCard.color === 'wild' && firstCard.type !== 'wildColorRoulette') {
+        // Dealer names the colour for wild draws (roulette colour is chosen by
+        // the victim later). Turn sits on the dealer until the colour resolves
+        // (resolveDealerWildColor then seats the player facing the stack).
+        s.currentColor = 'wild'
+        s.currentPlayerIndex = s.dealerIndex
+        s.turnState = 'CHOOSING_DEALER_WILD_COLOR'
+        return
+    }
+    s.currentColor = firstCard.color
 
     switch (firstCard.type) {
         case 'skip':
@@ -687,21 +692,15 @@ export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = M
                 s.turnState = 'STACKING_SKIP'
             } else {
                 s.direction = s.direction === 1 ? -1 : 1
+                // The dealer's next player in the NEW direction opens — the
+                // original first player is no longer necessarily first.
+                s.currentPlayerIndex = calculateNextPlayerIndex(s.dealerIndex, s.direction, s.players.length)
             }
             return
         case 'draw2':
         case 'draw4':
-        case 'draw6':
-        case 'draw10':
             // The dealer's next player (seat 0) faces the stack.
             s.drawStack += getDrawValue(firstCard)
-            return
-        case 'wildReverseDraw4':
-            // Reverse + seat 0 faces +4; in 2p the dealer faces their own +4
-            // (house-rule self-target — the dealer is a real player here).
-            s.direction = s.direction === 1 ? -1 : 1
-            s.drawStack += getDrawValue(firstCard)
-            if (s.players.length === 2) s.currentPlayerIndex = s.dealerIndex
             return
         case 'wildColorRoulette':
             // The dealer plays the roulette — seat 0 (the victim) names the
@@ -719,4 +718,36 @@ export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = M
         default:
             return
     }
+}
+
+/**
+ * Resolve the dealer's colour choice for a wild opening discard (draw6/draw10/
+ * WRD4). The dealer — a real player, currently holding the turn in
+ * CHOOSING_DEALER_WILD_COLOR — names the colour; afterwards the seat facing
+ * the stack is seated: WRD4 flips direction (3+ players: the dealer's next
+ * player in the NEW direction faces the stack; 2p: the dealer faces their own
+ * +4 per the house-rule self-target), plain draw6/draw10 leave the direction
+ * alone and seat 0 (the dealer's next player).
+ */
+export function resolveDealerWildColor(s: EngineState, color: CardColor): boolean {
+    if (s.turnState !== 'CHOOSING_DEALER_WILD_COLOR') return false
+    s.currentColor = color
+    const top = topCard(s)
+    if (top?.type === 'wildReverseDraw4') {
+        s.direction = s.direction === 1 ? -1 : 1
+        s.drawStack += getDrawValue(top)
+        if (s.players.length === 2) {
+            // House-rule self-target: the dealer faces their own +4.
+            s.currentPlayerIndex = s.dealerIndex
+        } else {
+            // The dealer's next player in the NEW direction faces the stack.
+            s.currentPlayerIndex = calculateNextPlayerIndex(s.dealerIndex, s.direction, s.players.length)
+        }
+    } else if (top) {
+        s.drawStack += getDrawValue(top)
+        // The dealer's next player (seat 0) faces the stack.
+        s.currentPlayerIndex = 0
+    }
+    s.turnState = 'WAITING_FOR_ACTION'
+    return true
 }

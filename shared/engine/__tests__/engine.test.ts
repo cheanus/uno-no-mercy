@@ -10,6 +10,7 @@ import {
     finishRouletteTurn,
     playCard,
     playCards,
+    resolveDealerWildColor,
     rouletteDrawStep,
     setRouletteColor,
 } from '../engine'
@@ -122,42 +123,53 @@ describe("drawFirstDiscard (house rule: the opening card is the dealer's play)",
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
-    it('a reverse flips direction (3+ players) — seat 0 still opens', () => {
+    it('a reverse flips direction (3+ players) — the dealer\'s next in the NEW direction opens', () => {
         const s = dealerSetup([card('d-rv', 'red', 'reverse')])
         const ev: EngineEvent[] = []
 
         drawFirstDiscard(s, ev)
 
         expect(s.direction).toBe(1)
-        expect(s.currentPlayerIndex).toBe(0)
+        // Dealer is seat 1; new direction (+1) next player is seat 2 — the
+        // original first player (seat 0) is no longer first.
+        expect(s.currentPlayerIndex).toBe(2)
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
-    it('a draw6 puts the stack on seat 0 (no re-flip of wilds)', () => {
+    it('a wild draw (draw6) parks the DEALER on the opening colour choice', () => {
         const s = dealerSetup([card('d-6', 'wild', 'draw6')])
         const ev: EngineEvent[] = []
 
         drawFirstDiscard(s, ev)
 
         expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('d-6')
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('CHOOSING_DEALER_WILD_COLOR')
+        expect(s.drawStack).toBe(0)
+
+        expect(resolveDealerWildColor(s, 'blue')).toBe(true)
+        expect(s.currentColor).toBe('blue')
         expect(s.drawStack).toBe(6)
         expect(s.currentPlayerIndex).toBe(0)
-        // Dealer auto-names a colour for the wild draw.
-        expect(['red', 'blue', 'green', 'yellow']).toContain(s.currentColor)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
-    it('a wildReverseDraw4 flips direction and stacks +4 on seat 0', () => {
+    it('resolveDealerWildColor: WRD4 (3+ players) flips direction and seats the dealer\'s NEW next on +4', () => {
         const s = dealerSetup([card('d-w4', 'wild', 'wildReverseDraw4')])
         const ev: EngineEvent[] = []
 
         drawFirstDiscard(s, ev)
 
+        expect(s.turnState).toBe('CHOOSING_DEALER_WILD_COLOR')
+        expect(resolveDealerWildColor(s, 'green')).toBe(true)
+        expect(s.currentColor).toBe('green')
         expect(s.direction).toBe(1)
         expect(s.drawStack).toBe(4)
-        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.currentPlayerIndex).toBe(2)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 
-    it('in 2p a wildReverseDraw4 self-targets the dealer (house rule)', () => {
+    it('resolveDealerWildColor: in 2p a WRD4 self-targets the dealer (house rule)', () => {
         const s = makeState({
             players: [player('p-0', 'You'), player('p-1', 'Dealer', [card('d-h1', 'blue', 'number', 1)])],
             deck: [card('d-w4', 'wild', 'wildReverseDraw4')],
@@ -169,10 +181,21 @@ describe("drawFirstDiscard (house rule: the opening card is the dealer's play)",
         const ev: EngineEvent[] = []
 
         drawFirstDiscard(s, ev)
+        expect(s.turnState).toBe('CHOOSING_DEALER_WILD_COLOR')
+        expect(resolveDealerWildColor(s, 'yellow')).toBe(true)
 
         expect(s.direction).toBe(1)
         expect(s.drawStack).toBe(4)
         expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
+
+    it('resolveDealerWildColor rejects outside the colour-choice state', () => {
+        const s = dealerSetup([card('d-5', 'red', 'number', 5)])
+        const ev: EngineEvent[] = []
+        drawFirstDiscard(s, ev)
+
+        expect(resolveDealerWildColor(s, 'blue')).toBe(false)
     })
 
     it('in 2p a reverse acts as a skip: seat 0 (the dealer\'s next) faces one token', () => {

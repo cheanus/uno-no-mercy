@@ -321,10 +321,20 @@ export const useGameStore = defineStore('game', () => {
 
         if (myGen !== dealGeneration) return
 
-        // Deal the first discard and apply its effect per UNO rules
+        // Deal the first discard and apply its effect per UNO rules. A wild
+        // opening card parks the dealer (seat 1, the bot) on a colour choice —
+        // resolved right below so the turn lands on the human facing the stack.
         const ev: EngineEvent[] = []
         engine.drawFirstDiscard(engineState, ev, hostRng)
-        applyEvents(ev)
+        if (turnState.value === 'CHOOSING_DEALER_WILD_COLOR') {
+            const dealer = players.value[dealerIndex.value]
+            if (dealer) {
+                engine.resolveDealerWildColor(engineState, chooseBotColor(dealer))
+                applyEvents(ev)
+            }
+        } else {
+            applyEvents(ev)
+        }
 
         // Dealing complete. The opening discard may have parked a first-action
         // on the dealer or victim (7-swap / roulette) — keep those; only a plain
@@ -873,6 +883,7 @@ export const useGameStore = defineStore('game', () => {
         acceptSkipStack: acceptSkipStackStore,
         executeRouletteDraw,
         setRouletteColor,
+        chooseDealerWildColor,
         callUno,
         isDealing,
         pendingDealCard,
@@ -883,6 +894,16 @@ export const useGameStore = defineStore('game', () => {
     function setRouletteColor(color: CardColor) {
         if (engine.setRouletteColor(engineState, color)) {
             executeRouletteDraw()
+        }
+    }
+
+    // House rule: the dealer names the colour for a wild opening discard. In
+    // single-player the dealer is always the bot and resolves automatically in
+    // dealInitialCards; this stays for API symmetry (and future human dealers).
+    function chooseDealerWildColor(color: CardColor) {
+        if (engine.resolveDealerWildColor(engineState, color)) {
+            const ev: EngineEvent[] = []
+            applyEvents(ev)
         }
     }
 })

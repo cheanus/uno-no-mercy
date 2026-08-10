@@ -268,6 +268,9 @@ export function registerMcpTools(pinia: Pinia): void {
                 return { action: 'choose_swap_target', options: { players: opponents() } }
             case 'CHOOSING_ROULETTE_COLOR':
                 return { action: 'choose_roulette_color', options: { colors: COLORS } }
+            case 'CHOOSING_DEALER_WILD_COLOR':
+                // House rule: the dealer names the colour for a wild opening discard.
+                return { action: 'choose_dealer_wild_color', options: { colors: COLORS } }
             case 'DEALING':
             case 'ROULETTE_DRAWING':
                 return { action: 'wait', options: null }
@@ -639,6 +642,22 @@ export function registerMcpTools(pinia: Pinia): void {
             },
         },
         {
+            name: 'choose_dealer_wild_color',
+            description: 'House rule: name the opening color when you are the dealer and the first discard is a wild draw (draw6/draw10/wildReverseDraw4). The opening stack then lands on the player facing it.',
+            inputSchema: {
+                type: 'object',
+                properties: { color: { type: 'string', enum: COLORS } },
+                required: ['color'],
+            },
+            handler: async (args) => {
+                requireMyTurn()
+                const c = requireColor(args.color)
+                if (mode() === 'multi') await mp.chooseDealerWildColor(c)
+                else sp.chooseDealerWildColor(c)
+                return buildState()
+            },
+        },
+        {
             name: 'pass_drawn_card',
             description: 'Decline the card you just drew and pass your turn (the drawn card stays in your hand).',
             inputSchema: noArgs,
@@ -691,6 +710,9 @@ export function registerMcpTools(pinia: Pinia): void {
                 break
             case 'choose_roulette_color':
                 names.push('set_roulette_color')
+                break
+            case 'choose_dealer_wild_color':
+                names.push('choose_dealer_wild_color')
                 break
         }
         return names

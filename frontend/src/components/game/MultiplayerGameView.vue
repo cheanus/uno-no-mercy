@@ -180,6 +180,16 @@
       @select="handleDrawnWildSelect"
     />
 
+    <!-- House rule: a wild opening discard — the dealer (you) names the colour. -->
+    <ColorPickerModal
+      v-if="turnState === 'CHOOSING_DEALER_WILD_COLOR' && isMyTurn"
+      title="DEALER"
+      subtitle="NAME THE OPENING COLOUR"
+      :card="topCard"
+      :color-counts="myColorCounts"
+      @select="handleDealerWildColorSelect"
+    />
+
     <!-- Player Select Modal (for Number 7 swap - shows all active opponents) -->
     <PlayerSelectModal
       v-if="turnState === 'CHOOSING_PLAYER_TO_SWAP' && isMyTurn"
@@ -492,6 +502,9 @@ const statusMessage = computed(() => {
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && !isMyTurn.value) return 'OPPONENT IS CHOOSING SWAP TARGET...'
   if (turnState.value === 'CHOOSING_ROULETTE_COLOR' && isMyTurn.value) return 'INCOMING ROULETTE! CHOOSE YOUR FATE'
   if (turnState.value === 'CHOOSING_ROULETTE_COLOR' && !isMyTurn.value) return 'ROULETTE: WAITING FOR VICTIM...'
+  if (turnState.value === 'CHOOSING_DEALER_WILD_COLOR') {
+    return isMyTurn.value ? 'YOU ARE DEALER — NAME THE OPENING COLOUR' : `${currentPlayerName.value} (DEALER) IS NAMING THE COLOUR...`
+  }
   if (turnState.value === 'ROULETTE_DRAWING') {
     const target = (currentGame.value?.roulette_target_color || currentColor.value).toUpperCase()
     return isMyTurn.value ? `DANGER: SEEKING ${target}` : `${currentPlayerName.value} SEEKING ${target}...`
@@ -949,6 +962,11 @@ async function handleColorSelect(color: CardColor) {
 // Handler for roulette color selection (victim choosing their fate)
 async function handleRouletteColorSelect(color: CardColor) {
   await mpStore.setRouletteColor(color)
+}
+
+// House rule: the dealer names the colour for a wild opening discard.
+async function handleDealerWildColorSelect(color: CardColor) {
+  await mpStore.chooseDealerWildColor(color)
 }
 
 // Handler for player swap (Number 7 card)

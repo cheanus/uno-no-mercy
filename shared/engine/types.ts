@@ -41,6 +41,7 @@ export type TurnState =
     | 'STACKING_SKIP'
     | 'ROULETTE_DRAWING'
     | 'CHOOSING_ROULETTE_COLOR'
+    | 'CHOOSING_DEALER_WILD_COLOR'
     | 'DEALING'
 
 export type StackingMode = 'official' | 'house' | 'casual'
