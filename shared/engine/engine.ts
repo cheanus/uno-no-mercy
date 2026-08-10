@@ -151,7 +151,6 @@ export interface PlayResult {
 
 export function playCard(s: EngineState, playerId: string, cardId: string, opts: PlayCardOpts = {}): PlayResult {
     const ev: EngineEvent[] = []
-    const rng = opts.rng ?? Math.random
 
     const player = s.players.find(p => p.id === playerId)
     if (!player) return { ok: false, events: ev }
@@ -163,7 +162,6 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
     const card = player.hand[cardIndex]!
     if (!canPlayCard(card, top, s.currentColor, s.drawStack, s.stackingMode)) return { ok: false, events: ev }
 
-    const handSizeBeforePlay = player.hand.length
     player.hand.splice(cardIndex, 1)
     s.discardPile.push(card)
 
@@ -202,18 +200,9 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
         return { ok: true, events: ev }
     }
 
-    // Win / UNO-penalty checks run for EVERY card type, roulette included.
+    // An empty hand wins immediately — no UNO call required (house rule: 2→0
+    // finishes without calling; the catch window only guards ending on ONE card).
     if (player.hand.length === 0) {
-        // UNO penalty only applies if player went from exactly 2→1→0
-        const neededUno = handSizeBeforePlay === 2
-        if (neededUno && !s.hasCalledUno[player.id]) {
-            ev.push({ t: 'UNO_PENALTY', playerId: player.id })
-            drawCardToHand(s, player.id, ev, rng)
-            drawCardToHand(s, player.id, ev, rng)
-            // The penalty draws can mercy-eliminate the player and end the game.
-            if (s.gameState !== 'GAME_OVER') advanceTurn(s, ev)
-            return { ok: true, events: ev }
-        }
         endGame(s, player.id, ev)
         return { ok: true, events: ev }
     }
@@ -278,7 +267,6 @@ export function playCards(
     // The chain card that lands on top — drives color + effects like a single play.
     const chainTop = chain.find(c => c.id === topCardId)
     if (!chainTop) return { ok: false, events: ev }
-    const handSizeBeforePlay = player.hand.length
 
     // All chain cards leave the hand; the last one (the top) sits on the pile.
     for (const c of chain) {
@@ -373,16 +361,9 @@ export function playCards(
         return { ok: true, events: ev }
     }
 
-    // Win / UNO-penalty checks run for every chain.
+    // An empty hand wins immediately — no UNO call required (house rule: a
+    // 2-card chain that empties the hand finishes without calling UNO).
     if (player.hand.length === 0) {
-        const neededUno = handSizeBeforePlay === 2
-        if (neededUno && !s.hasCalledUno[player.id]) {
-            ev.push({ t: 'UNO_PENALTY', playerId: player.id })
-            drawCardToHand(s, player.id, ev, rng)
-            drawCardToHand(s, player.id, ev, rng)
-            if (s.gameState !== 'GAME_OVER') advanceTurn(s, ev)
-            return { ok: true, events: ev }
-        }
         endGame(s, player.id, ev)
         return { ok: true, events: ev }
     }

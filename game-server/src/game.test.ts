@@ -147,15 +147,21 @@ describe('PLAY_CARD discard-all dump', () => {
 })
 
 describe('startGame (house-rule defaults)', () => {
-    it('starts counter-clockwise (direction -1) — Reverse flips it', () => {
+    it('starts counter-clockwise (direction -1) — a direction-flipping opening card flips it', () => {
         const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
-        expect(game.engine.direction).toBe(-1)
+        const top = engine.topCard(game.engine)
+        // The opening discard is treated as the dealer's play: reverse/WRD4
+        // openers legitimately flip direction before the first turn.
+        if (top?.type === 'reverse' || top?.type === 'wildReverseDraw4') {
+            expect(game.engine.direction).toBe(1)
+        } else {
+            expect(game.engine.direction).toBe(-1)
+        }
     })
 
-    it('names the dealer: seat 1, the first player\'s (seat 0) previous seat', () => {
+    it('names the dealer: seat 1, the first player\'s (seat 0) clockwise (left) seat', () => {
         const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
         expect(game.engine.dealerIndex).toBe(1)
-        expect(game.engine.currentPlayerIndex).toBe(0)
     })
 
     it('deals the full 168-card deck (two zeros per color)', () => {

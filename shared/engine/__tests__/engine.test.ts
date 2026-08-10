@@ -800,7 +800,7 @@ describe('playCards', () => {
         expect(s.players[0]!.hand).toEqual([])
     })
 
-    it('applies the UNO penalty when a 2-card chain empties the hand without calling', () => {
+    it('a 2-card chain that empties the hand wins outright — no UNO call needed (house rule)', () => {
         const blue5 = card('c-b5', 'blue', 'number', 5)
         const s = makeState({
             players: [player('p-0', 'You', [red5, blue5]), player('p-1', 'B1')],
@@ -810,11 +810,10 @@ describe('playCards', () => {
         const res = playCards(s, 'p-0', [red5.id, 'c-b5'], 'c-b5')
 
         expect(res.ok).toBe(true)
-        expect(res.events.some(e => e.t === 'UNO_PENALTY')).toBe(true)
-        // 2 -> 0 without a call: the two penalty draws put the hand back at 2.
-        expect(s.players[0]!.hand.length).toBe(2)
-        expect(s.currentPlayerIndex).toBe(1)
-        expect(s.gameState).toBe('PLAYING')
+        expect(res.events.some(e => e.t === 'UNO_PENALTY')).toBe(false)
+        expect(s.winnerId).toBe('p-0')
+        expect(s.gameState).toBe('GAME_OVER')
+        expect(s.players[0]!.hand).toEqual([])
     })
 
     it('«龙»: a 4 number chain with useDragon draws to 24 cards and keeps the turn', () => {
