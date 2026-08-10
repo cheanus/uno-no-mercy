@@ -74,6 +74,7 @@
       :direction="direction"
       :draw-stack="drawStack"
       :my-card-count="myHand.length"
+      :roulette-reveal="mpStore.rouletteReveal"
       @draw="handleDraw"
     >
       <template #draw-pile>

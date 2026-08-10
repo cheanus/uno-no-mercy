@@ -65,6 +65,9 @@ export function updateStats(game: GameRecord, events: GameEvent[]): void {
                 if (owner) statsFor(game, owner).drawsTaken += ev.cards.length
                 break
             }
+            case 'ROULETTE_DRAW':
+                statsFor(game, ev.playerId).drawsTaken++
+                break
             case 'UNO_CALLED':
                 statsFor(game, ev.playerId).unoCalls++
                 break
@@ -484,6 +487,8 @@ function translateEngineEvents(ev: EngineEvent[]): GameEvent[] {
         switch (e.t) {
             case 'RESHUFFLE': out.push({ t: 'RESHUFFLED' }); break
             case 'DRAW': out.push({ t: 'YOU_DREW', cards: [e.card], _owner: e.playerId } as GameEvent & { _owner: string }); break
+            // Roulette reveals are public: the card goes to every viewer (house rule).
+            case 'ROULETTE_DRAW': out.push({ t: 'ROULETTE_DRAW', playerId: e.playerId, card: e.card }); break
             case 'ELIMINATED': out.push({ t: 'ELIMINATED', playerId: e.playerId }); break
             case 'GAME_OVER': out.push({ t: 'GAME_OVER', winnerId: e.winnerId }); break
             case 'UNO_PENALTY': out.push({ t: 'UNO_PENALTY', playerId: e.playerId }); break

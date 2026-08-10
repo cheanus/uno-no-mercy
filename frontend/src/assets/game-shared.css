@@ -744,6 +744,47 @@
   perspective: 1200px;
 }
 
+/* Roulette reveal tray (house rule): the victim's draws are face-up for the
+   whole table while the spin resolves. Overlays the top of the play surface. */
+.roulette-reveal {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--z-cards) + 1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.reveal-title {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.3em;
+  color: var(--text-muted);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.reveal-cards {
+  display: flex;
+}
+
+.reveal-card {
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.6));
+}
+
+.reveal-card + .reveal-card {
+  margin-left: -12px;
+}
+
+/* The card that matched the target color — reads as the spin landing. */
+.reveal-card.reveal-last {
+  transform: translateY(-6px);
+  filter: drop-shadow(0 0 10px rgba(255, 204, 0, 0.6));
+}
+
 /* Each station sits on a subtle "slot" pad — radial shadow base + thin
    inset frame — so the deck and discard read as resting in holders. */
 .station {

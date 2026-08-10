@@ -361,6 +361,12 @@ describe('roulette', () => {
         expect(s.players[1]!.hand.map(c => c.id)).toEqual(['c-red-5', 'd-blue'])
         expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('d-roul')
         expect(s.currentColor).toBe('blue')
+        // House rule: the reveal is public — a ROULETTE_DRAW event, not a
+        // private DRAW, carries the card to every viewer.
+        expect(ev.filter(e => e.t === 'ROULETTE_DRAW')).toEqual([
+            { t: 'ROULETTE_DRAW', playerId: 'p-1', card: s.players[1]!.hand[s.players[1]!.hand.length - 1] },
+        ])
+        expect(ev.some(e => e.t === 'DRAW')).toBe(false)
     })
 
     it('clears the target color once the roulette turn finishes', () => {

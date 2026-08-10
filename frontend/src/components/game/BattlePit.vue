@@ -47,6 +47,21 @@
 
     <!-- Layer 6: The play surface — asymmetric draw+discard pair with perspective -->
     <div class="pit-table" ref="pitTableRef">
+      <!-- Roulette reveal tray (house rule): the victim's draws are face-up for
+           the whole table while the spin resolves. -->
+      <div v-if="rouletteReveal && rouletteReveal.length > 0" class="roulette-reveal" role="status" aria-label="Roulette reveal">
+        <span class="reveal-title">ROULETTE</span>
+        <div class="reveal-cards">
+          <Card
+            v-for="(c, i) in rouletteReveal"
+            :key="c.id"
+            :card="c"
+            :size="{ width: 40, height: 56 }"
+            class="reveal-card"
+            :class="{ 'reveal-last': i === rouletteReveal.length - 1 }"
+          />
+        </div>
+      </div>
       <div class="station draw-station" @click="$emit('draw')">
         <slot name="draw-pile"></slot>
         <div class="action-hint" v-if="showDrawHint">
@@ -92,6 +107,8 @@ import { ref, computed, watch } from 'vue'
 import gsap from 'gsap'
 import { useScreenSize } from '../../composables/useScreenSize'
 import { sweepDirectionRing } from '../../composables/useGameFeel'
+import type { Card as CardType } from '../../types/card'
+import Card from './Card.vue'
 
 const props = defineProps<{
   showDrawHint: boolean
@@ -100,6 +117,8 @@ const props = defineProps<{
   direction?: number
   drawStack?: number
   myCardCount?: number
+  /** House rule: the victim's roulette draws, face-up for the whole table. */
+  rouletteReveal?: CardType[]
 }>()
 
 const { isMobile } = useScreenSize()

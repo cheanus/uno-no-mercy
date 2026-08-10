@@ -64,6 +64,7 @@
       :direction="store.direction"
       :draw-stack="store.drawStack"
       :my-card-count="myPlayer?.hand.length"
+      :roulette-reveal="store.rouletteReveal"
       @draw="drawCard"
     >
       <template #draw-pile>

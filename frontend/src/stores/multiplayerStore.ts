@@ -172,6 +172,35 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     // House rule: skips stacked against the current player (0 outside STACKING_SKIP).
     const skipStack = computed(() => view.value?.skipStack ?? 0)
 
+    // House rule: roulette draws are revealed face-up — every player sees the
+    // cards the victim draws while seeking the target color. The server sends
+    // the whole spin as one burst; we pace the reveal one card per beat here.
+    const rouletteReveal = ref<Card[]>([])
+    const rouletteRevealQueue = ref<Card[]>([])
+    // DOM setTimeout returns a number; vitest runs the same app TS project.
+    let rouletteRevealTimer: number | null = null
+    let rouletteRevealDraining = false
+    const ROULETTE_REVEAL_STEP_MS = 450
+    const ROULETTE_REVEAL_HOLD_MS = 1400
+
+    function pumpRouletteReveal() {
+        const card = rouletteRevealQueue.value.shift()
+        if (card) rouletteReveal.value.push(card)
+        if (rouletteRevealQueue.value.length > 0) {
+            rouletteRevealTimer = setTimeout(pumpRouletteReveal, ROULETTE_REVEAL_STEP_MS)
+            return
+        }
+        rouletteRevealTimer = null
+        if (rouletteRevealDraining) {
+            // Queue drained — hold the final cards readable, then clear the tray.
+            rouletteRevealDraining = false
+            rouletteRevealTimer = setTimeout(() => {
+                rouletteReveal.value = []
+                rouletteRevealTimer = null
+            }, ROULETTE_REVEAL_HOLD_MS)
+        }
+    }
+
     // --- Wire handling ---
 
     function playerName(userId: string): string {
@@ -279,6 +308,18 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         break
                     case 'YOU_DREW':
                         mpStats.value.drawsTaken++
+                        break
+                    case 'ROULETTE_DRAW':
+                        // House rule: revealed face-up for the whole table — pace
+                        // one card at a time so everyone can read the spin.
+                        if (ev.playerId === myUserId.value) mpStats.value.drawsTaken++
+                        rouletteRevealQueue.value.push(ev.card)
+                        if (rouletteRevealTimer === null) pumpRouletteReveal()
+                        break
+                    case 'ROULETTE_ENDED':
+                        // Queue drained → hold the tray readable, then clear it.
+                        rouletteRevealDraining = true
+                        if (rouletteRevealTimer === null) pumpRouletteReveal()
                         break
                     case 'ELIMINATED':
                         if (!eliminationOrder.value.includes(ev.playerId)) eliminationOrder.value.push(ev.playerId)
@@ -461,6 +502,10 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         selfEliminated.value = null
         spectateStartedAt = 0
         spectatedThisGame = false
+        rouletteReveal.value = []
+        rouletteRevealQueue.value = []
+        rouletteRevealDraining = false
+        if (rouletteRevealTimer) { clearTimeout(rouletteRevealTimer); rouletteRevealTimer = null }
         lastAction.value = null
         lastRemotePlay.value = null
         error.value = null
@@ -747,6 +792,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         actionInProgress,
         suppressDiscardSlam,
         pendingDrawnPlayableCard,
+        rouletteReveal,
         skipStack,
         presentUserIds,
         presence,

@@ -27,14 +27,23 @@ export function drawCardFromDeck(s: EngineState, ev: EngineEvent[], rng: Rng = M
     return s.deck.pop()
 }
 
-export function drawCardToHand(s: EngineState, playerId: string, ev: EngineEvent[], rng: Rng = Math.random): Card | undefined {
+export function drawCardToHand(
+    s: EngineState,
+    playerId: string,
+    ev: EngineEvent[],
+    rng: Rng = Math.random,
+    /** Roulette draws are revealed face-up to the whole table (house rule). */
+    revealPublic = false,
+): Card | undefined {
     const player = s.players.find(p => p.id === playerId)
     if (!player) return undefined
     const card = drawCardFromDeck(s, ev, rng)
     if (card) {
         player.hand.push(card)
         s.hasCalledUno[player.id] = false
-        ev.push({ t: 'DRAW', playerId: player.id, card })
+        ev.push(revealPublic
+            ? { t: 'ROULETTE_DRAW', playerId: player.id, card }
+            : { t: 'DRAW', playerId: player.id, card })
     }
     checkMercyElimination(s, player, ev)
     return card
@@ -558,7 +567,8 @@ export function rouletteDrawStep(s: EngineState, ev: EngineEvent[], rng: Rng = M
     const p = currentPlayer(s)
     if (!p) return 'invalid'
 
-    const card = drawCardToHand(s, p.id, ev, rng)
+    // Roulette draws are public: every player sees the revealed card (house rule).
+    const card = drawCardToHand(s, p.id, ev, rng, true)
 
     // Deck + discard ran dry mid-roulette — the roulette can never resolve.
     // Victim keeps their hand, turn passes.

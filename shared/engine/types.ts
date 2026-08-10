@@ -78,6 +78,7 @@ export interface EngineState {
 export type EngineEvent =
     | { t: 'RESHUFFLE' }
     | { t: 'DRAW'; playerId: string; card: Card }
+    | { t: 'ROULETTE_DRAW'; playerId: string; card: Card }
     | { t: 'ELIMINATED'; playerId: string }
     | { t: 'GAME_OVER'; winnerId: string }
     | { t: 'UNO_PENALTY'; playerId: string }

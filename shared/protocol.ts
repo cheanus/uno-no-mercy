@@ -40,6 +40,7 @@ export type GameEvent =
     | { t: 'SKIP_STACK_ACCEPTED'; by: string; skippedBy: number }
     | { t: 'YOU_DREW'; cards: Card[] }
     | { t: 'PLAYER_DREW'; playerId: string; count: number }
+    | { t: 'ROULETTE_DRAW'; playerId: string; card: Card }
     | { t: 'RESHUFFLED' }
     | { t: 'ELIMINATED'; playerId: string }
     | { t: 'UNO_PENALTY'; playerId: string }

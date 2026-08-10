@@ -328,6 +328,8 @@ export function registerMcpTools(pinia: Pinia): void {
             current_color: m === 'lobby' ? null : color,
             direction: m === 'multi' ? mp.currentGame?.direction : m === 'single' ? sp.direction : null,
             draw_stack: m === 'lobby' ? 0 : drawStack,
+            // House rule: roulette draws are revealed face-up — public info.
+            roulette_reveal: m === 'multi' ? mp.rouletteReveal : m === 'single' ? sp.rouletteReveal : [],
             opponents: opponents(),
             required_action: requiredAction(),
             should_call_uno: shouldCallUno(),

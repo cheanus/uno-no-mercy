@@ -54,6 +54,9 @@ export const useGameStore = defineStore('game', () => {
 
     // For Roulette logic
     const rouletteTargetColor = ref<CardColor | null>(null)
+    // House rule: roulette draws are revealed face-up — everyone sees the cards
+    // the victim draws while seeking the target color. Cleared when the turn resolves.
+    const rouletteReveal = ref<Card[]>([])
 
     // A just-drawn playable card (wild or not): the human decides whether to
     // play it (only that card) or pass. Cleared on either choice or a snapshot.
@@ -160,12 +163,17 @@ export const useGameStore = defineStore('game', () => {
                 case 'RESHUFFLE':
                     soundEffects.playCardShuffle()
                     break
-                case 'DRAW': {
+                case 'DRAW':
+                case 'ROULETTE_DRAW': {
                     soundEffects.playCardPick()
                     const p = players.value.find(x => x.id === e.playerId)
                     const s = playerStats.value[e.playerId]
                     if (p && s && p.hand.length > s.peakCards) {
                         s.peakCards = p.hand.length
+                    }
+                    if (e.t === 'ROULETTE_DRAW') {
+                        // House rule: roulette reveals are face-up for the whole table.
+                        rouletteReveal.value.push(e.card)
                     }
                     break
                 }
@@ -241,6 +249,7 @@ export const useGameStore = defineStore('game', () => {
         winnerId.value = null
         turnState.value = 'DEALING'
         rouletteTargetColor.value = null
+        rouletteReveal.value = []
         isDealing.value = true
         hasCalledUno.value = {}
         // GameView persists across rematches, so any in-flight flags from the
@@ -559,6 +568,8 @@ export const useGameStore = defineStore('game', () => {
         const ev: EngineEvent[] = []
         engine.finishRouletteTurn(engineState, ev)
         applyEvents(ev)
+        // The reveal tray stays readable through the end-of-spin stall, then clears.
+        rouletteReveal.value = []
     }
 
     function executeBotRouletteChoice() {
@@ -825,6 +836,7 @@ export const useGameStore = defineStore('game', () => {
         currentPlayer,
         topCard,
         rouletteTargetColor,
+        rouletteReveal,
         pendingDrawnPlayCard,
         showUnoButton,
         catchableId,

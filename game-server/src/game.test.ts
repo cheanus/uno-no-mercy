@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as engine from '../../shared/engine'
 import type { Card, EngineState } from '../../shared/engine'
+import type { GameEvent } from './protocol'
 import type { GameRecord, SeatedPlayer } from './game'
-import { applyIntent, autoResolveAbsentTurn, startGame } from './game'
+import { applyIntent, autoResolveAbsentTurn, startGame, updateStats, viewEventFor } from './game'
 
 function card(id: string, color: Card['color'], type: Card['type'], value?: number): Card {
     return { id, color, type, value }
@@ -156,6 +157,29 @@ describe('startGame (house-rule defaults)', () => {
         const s = game.engine
         const inHands = s.players.reduce((sum, p) => sum + p.hand.length, 0)
         expect(s.deck.length + s.discardPile.length + inHands).toBe(168)
+    })
+})
+
+describe('SET_ROULETTE_COLOR (public reveal)', () => {
+    it('broadcasts the victim\'s draws face-up to every viewer (house rule)', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top', 'red', 'number', 5), 'red',
+            [card('d-b', 'blue', 'number', 3), card('d-y', 'yellow', 'number', 9)],
+            { currentPlayerIndex: 1, turnState: 'CHOOSING_ROULETTE_COLOR' })
+
+        const res = applyIntent(game, 'p-1', { kind: 'SET_ROULETTE_COLOR', color: 'blue' })
+
+        expect(res.ok).toBe(true)
+        const draws = res.events.filter((e): e is GameEvent & { card: Card } => e.t === 'ROULETTE_DRAW')
+        expect(draws.map(d => d.card.id)).toEqual(['d-y', 'd-b'])
+        // Public: even a non-owner viewer receives the card identities unchanged.
+        for (const d of draws) {
+            expect(viewEventFor(d, 'p-0')).toEqual(d)
+        }
+        // The victim's roulette draws count toward their draws_taken stat.
+        updateStats(game, res.events)
+        expect(game.stats?.['p-1']?.drawsTaken).toBe(2)
+        expect(game.stats?.['p-0']?.drawsTaken ?? 0).toBe(0)
     })
 })
 
