@@ -486,10 +486,10 @@ export async function persistResults(
     return true
 }
 
-/** Draw-10 penalty for a caught UNO miss. Window validation is the room's job. */
+/** Draw-2 penalty for a caught UNO miss. Window validation is the room's job. */
 export function applyUnoCatch(game: GameRecord, targetUserId: string): GameEvent[] {
     const ev: EngineEvent[] = []
-    engine.penalizeUnoDraws(game.engine, targetUserId, 10, ev)
+    engine.penalizeUnoDraws(game.engine, targetUserId, 2, ev)
     return [{ t: 'UNO_PENALTY', playerId: targetUserId }, ...translateEngineEvents(ev)]
 }
 

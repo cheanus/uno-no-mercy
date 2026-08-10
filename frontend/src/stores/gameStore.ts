@@ -75,10 +75,10 @@ export const useGameStore = defineStore('game', () => {
     const hasCalledUno = ref<Record<string, boolean>>({})
     // A player who hit 1 card without calling UNO — catchable until the window
     // closes. If it's a bot, the human gets a CAUGHT button; if it's the human,
-    // a bot may catch them (~70%). Penalty is a brutal draw 10 (No Mercy).
+    // a bot may catch them (~70%). Penalty is a draw 2 (house rule).
     const catchableId = ref<string | null>(null)
     let catchTimer: ReturnType<typeof setTimeout> | null = null
-    const UNO_PENALTY = 10
+    const UNO_PENALTY = 2
 
     // Re-entrancy guard. Set when a play/draw is in flight so rapid clicks don't queue
     // up actions while bot delays / draw cascades / animations are still resolving.

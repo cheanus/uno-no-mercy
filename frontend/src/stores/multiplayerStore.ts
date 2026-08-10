@@ -346,7 +346,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         break
                     case 'UNO_PENALTY':
                         if (ev.playerId === myUserId.value) mpStats.value.unoPenalties++
-                        shout(`${playerName(ev.playerId)} got caught — draw 10`)
+                        shout(`${playerName(ev.playerId)} got caught — draw 2`)
                         break
                     case 'TURN_AUTO_RESOLVED':
                         shout(`${playerName(ev.playerId)} was away — turn resolved`)
