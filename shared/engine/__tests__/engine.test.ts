@@ -5,6 +5,7 @@ import { canChainCards, canPlayCard } from '../rules'
 import {
     acceptSkipStack,
     drawCardToHand,
+    drawFirstDiscard,
     eliminatePlayer,
     finishRouletteTurn,
     playCard,
@@ -29,6 +30,7 @@ function makeState(overrides: Partial<EngineState> = {}): EngineState {
         deck: [],
         discardPile: [red5],
         currentPlayerIndex: 0,
+        dealerIndex: 1,
         direction: 1,
         drawStack: 0,
         currentColor: 'red',
@@ -56,6 +58,160 @@ describe('deck composition', () => {
         // v2: the four plain wilds are gone from the game entirely.
         expect(breakdown['wild-wild'] ?? 0).toBe(0)
         expect(breakdown['wildColorRoulette-wild']).toBe(4)
+    })
+})
+
+describe("drawFirstDiscard (house rule: the opening card is the dealer's play)", () => {
+    const dealerSetup = (deck: Card[]) => makeState({
+        players: [player('p-0', 'You'), player('p-1', 'Dealer', [card('d-h1', 'blue', 'number', 1)]), player('p-2', 'Friend')],
+        deck,
+        currentPlayerIndex: 0,
+        dealerIndex: 1,
+        direction: -1,
+        discardPile: [],
+    })
+
+    it('a plain number has no effect — seat 0 plays first', () => {
+        const s = dealerSetup([card('d-5', 'red', 'number', 5)])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('d-5')
+        expect(s.currentColor).toBe('red')
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
+
+    it('a 0 rotates every real hand (dealer included), seat 0 still opens', () => {
+        const s = dealerSetup([card('d-0', 'yellow', 'number', 0)])
+        s.players[0]!.hand = [card('h0', 'red', 'number', 0)]
+        s.players[1]!.hand = [card('h1', 'blue', 'number', 1)]
+        s.players[2]!.hand = [card('h2', 'green', 'number', 2)]
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        // Counter-clockwise (direction -1): each player hands to their next
+        // (seat i receives from seat i+1).
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual(['h1'])
+        expect(s.players[1]!.hand.map(c => c.id)).toEqual(['h2'])
+        expect(s.players[2]!.hand.map(c => c.id)).toEqual(['h0'])
+        expect(s.currentPlayerIndex).toBe(0)
+    })
+
+    it('a 7 parks the dealer (seat 1) on a mandatory swap, then advances to seat 0', () => {
+        const s = dealerSetup([card('d-7', 'red', 'number', 7)])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('CHOOSING_PLAYER_TO_SWAP')
+        expect(s.swapInitiatorId).toBe('p-1')
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual([])
+    })
+
+    it('a skip skips seat 0; the following seat opens', () => {
+        const s = dealerSetup([card('d-sk', 'red', 'skip')])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.currentPlayerIndex).toBe(2)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
+
+    it('a reverse flips direction (3+ players) — seat 0 still opens', () => {
+        const s = dealerSetup([card('d-rv', 'red', 'reverse')])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.direction).toBe(1)
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
+
+    it('a draw6 puts the stack on seat 0 (no re-flip of wilds)', () => {
+        const s = dealerSetup([card('d-6', 'wild', 'draw6')])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.discardPile[s.discardPile.length - 1]!.id).toBe('d-6')
+        expect(s.drawStack).toBe(6)
+        expect(s.currentPlayerIndex).toBe(0)
+        // Dealer auto-names a colour for the wild draw.
+        expect(['red', 'blue', 'green', 'yellow']).toContain(s.currentColor)
+    })
+
+    it('a wildReverseDraw4 flips direction and stacks +4 on seat 0', () => {
+        const s = dealerSetup([card('d-w4', 'wild', 'wildReverseDraw4')])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.direction).toBe(1)
+        expect(s.drawStack).toBe(4)
+        expect(s.currentPlayerIndex).toBe(0)
+    })
+
+    it('in 2p a wildReverseDraw4 self-targets the dealer (house rule)', () => {
+        const s = makeState({
+            players: [player('p-0', 'You'), player('p-1', 'Dealer', [card('d-h1', 'blue', 'number', 1)])],
+            deck: [card('d-w4', 'wild', 'wildReverseDraw4')],
+            currentPlayerIndex: 0,
+            dealerIndex: 1,
+            direction: -1,
+            discardPile: [],
+        })
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.direction).toBe(1)
+        expect(s.drawStack).toBe(4)
+        expect(s.currentPlayerIndex).toBe(1)
+    })
+
+    it('in 2p a reverse acts as a skip: seat 0 (the dealer\'s next) faces one token', () => {
+        const s = makeState({
+            players: [player('p-0', 'You'), player('p-1', 'Dealer', [card('d-h1', 'blue', 'number', 1)])],
+            deck: [card('d-rv', 'red', 'reverse')],
+            currentPlayerIndex: 0,
+            dealerIndex: 1,
+            direction: -1,
+            discardPile: [],
+        })
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.skipStack).toBe(1)
+        expect(s.turnState).toBe('STACKING_SKIP')
+    })
+
+    it('a wildColorRoulette makes seat 0 the victim (names the colour, draws)', () => {
+        const s = dealerSetup([card('d-roul', 'wild', 'wildColorRoulette')])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.turnState).toBe('CHOOSING_ROULETTE_COLOR')
+        expect(s.currentColor).toBe('wild')
+    })
+
+    it('a skipEveryone lets the dealer (seat 1) open from their hand', () => {
+        const s = dealerSetup([card('d-se', 'red', 'skipEveryone')])
+        const ev: EngineEvent[] = []
+
+        drawFirstDiscard(s, ev)
+
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
     })
 })
 

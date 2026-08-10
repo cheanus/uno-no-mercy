@@ -1,5 +1,4 @@
 import type { Card, CardColor, EngineEvent, EngineState, Player, Rng } from './types'
-import { shuffleDeck } from './deck'
 import {
     calculateNextPlayerIndex,
     calculateScore,
@@ -629,42 +628,95 @@ export function penalizeUnoDraws(s: EngineState, playerId: string, count: number
 }
 
 /**
- * Draw the opening discard (reshuffling wilds back in) and apply its effect
- * per UNO rules: skip/reverse act on the first player, draw cards start a stack.
+ * Draw the opening discard and apply its effect as the DEALER's play (house
+ * rule). The dealer is a real player — seat `dealerIndex`, the first player's
+ * (seat 0) previous seat in the default counter-clockwise order — so every card
+ * type resolves exactly like a mid-game play, wilds included (no re-flip):
+ *  - numbers: 0 rotates every hand; 7 makes the DEALER pick a player and swap
+ *    hands (mandatory — they have a real hand); others do nothing;
+ *  - skip: the dealer's next player (seat 0) is skipped;
+ *  - reverse: 3+ players flip direction; 2p acts as a skip token on seat 0;
+ *  - draw cards: seat 0 faces the stack (WRD4 also flips direction; in 2p the
+ *    dealer faces their own +4 per the house-rule self-target);
+ *  - skipEveryone: everyone else is skipped and the dealer keeps the turn,
+ *    so the dealer (seat 1) plays a real card first;
+ *  - discardAll: the dealer may dump same-coloured hand cards — treated as
+ *    "no dump" for the opener; seat 0 plays onto its colour;
+ *  - wildColorRoulette: seat 0 is the victim — names the colour and draws;
+ *  - other wilds: the dealer names the colour (auto random pick; no UI step).
  */
 export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = Math.random): Card | undefined {
-    let firstCard = drawCardFromDeck(s, ev, rng)
-    while (firstCard?.type === 'wild' || firstCard?.color === 'wild') {
-        s.deck.push(firstCard)
-        s.deck = shuffleDeck(s.deck, rng)
-        firstCard = drawCardFromDeck(s, ev, rng)
-    }
+    const firstCard = drawCardFromDeck(s, ev, rng)
     if (!firstCard) return undefined
 
     s.discardPile.push(firstCard)
-    s.currentColor = firstCard.color
-
-    if (firstCard.type === 'skip') {
-        // First player is skipped
-        advanceTurn(s, ev)
-    } else if (firstCard.type === 'reverse') {
-        // 2p: reverse acts as a skip — the first player faces one skip token
-        // (serial-token flow: they may counter or accept). Larger games: just
-        // flip direction so the first player still goes.
-        if (s.players.length === 2) {
-            advanceTurn(s, ev)
-            s.skipStack = 1
-            s.turnState = 'STACKING_SKIP'
-        } else {
-            s.direction = -1
-        }
-    } else if (firstCard.type === 'draw2') {
-        s.drawStack = 2
-    } else if (firstCard.type === 'draw4') {
-        s.drawStack = 4
+    if (firstCard.color === 'wild' && firstCard.type !== 'wildColorRoulette') {
+        // Dealer names the colour for wild draws (roulette colour is chosen by
+        // the victim later). Auto random pick — no opening UI step.
+        const wildColors: CardColor[] = ['red', 'blue', 'green', 'yellow']
+        s.currentColor = wildColors[Math.floor(rng() * wildColors.length)] ?? 'red'
+    } else {
+        s.currentColor = firstCard.color
     }
-    // skipEveryone: all players skipped — dealer plays again (no-op since they start)
-    // discardAll: first player may discard matching color cards on their turn
 
-    return firstCard
+    if (firstCard.type === 'number') {
+        if (firstCard.value === 0) {
+            // Dealer plays a 0: every real player passes their hand down.
+            rotateActiveHands(s)
+        } else if (firstCard.value === 7) {
+            // Dealer plays a 7: they must swap hands with a chosen player.
+            // Turn sits on the dealer until the swap resolves (then advances
+            // to seat 0 via swapHands).
+            s.currentPlayerIndex = s.dealerIndex
+            s.turnState = 'CHOOSING_PLAYER_TO_SWAP'
+            s.swapInitiatorId = s.players[s.dealerIndex]?.id ?? null
+        }
+        return
+    }
+
+    switch (firstCard.type) {
+        case 'skip':
+            // The dealer's next player (seat 0) is skipped.
+            advanceTurn(s, ev)
+            return
+        case 'reverse':
+            // 2p reverse acts as a skip, same as mid-game: the dealer's next
+            // player (seat 0 — already current) faces one skip token, no advance.
+            if (s.players.length === 2) {
+                s.skipStack = 1
+                s.turnState = 'STACKING_SKIP'
+            } else {
+                s.direction = s.direction === 1 ? -1 : 1
+            }
+            return
+        case 'draw2':
+        case 'draw4':
+        case 'draw6':
+        case 'draw10':
+            // The dealer's next player (seat 0) faces the stack.
+            s.drawStack += getDrawValue(firstCard)
+            return
+        case 'wildReverseDraw4':
+            // Reverse + seat 0 faces +4; in 2p the dealer faces their own +4
+            // (house-rule self-target — the dealer is a real player here).
+            s.direction = s.direction === 1 ? -1 : 1
+            s.drawStack += getDrawValue(firstCard)
+            if (s.players.length === 2) s.currentPlayerIndex = s.dealerIndex
+            return
+        case 'wildColorRoulette':
+            // The dealer plays the roulette — seat 0 (the victim) names the
+            // colour and draws until a match, exactly like a mid-game roulette.
+            s.turnState = 'CHOOSING_ROULETTE_COLOR'
+            return
+        case 'skipEveryone':
+            // Everyone else is skipped and the dealer keeps the turn: the
+            // dealer (a real player) opens the play from their own hand.
+            s.currentPlayerIndex = s.dealerIndex
+            return
+        case 'discardAll':
+            // The dealer has no dump for the opener; the card stays on top and
+            // seat 0 plays onto its colour.
+        default:
+            return
+    }
 }

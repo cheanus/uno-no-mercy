@@ -40,6 +40,11 @@ export const useGameStore = defineStore('game', () => {
     // Dealing Animation State
     const isDealing = ref(false)
     const pendingDealCard = ref<{ playerId: string; card: Card } | null>(null)
+    // House rule: the dealer — seat 1, the first player's (seat 0) previous seat
+    // in the default counter-clockwise order — is a real player whose opening
+    // discard resolves as their play (7-swap, Skip Everyone turn, 2p WRD4
+    // self-target, …).
+    const dealerIndex = ref(1)
 
     const deck = ref<Card[]>([])
     const discardPile = ref<Card[]>([])
@@ -142,6 +147,7 @@ export const useGameStore = defineStore('game', () => {
         get deck() { return deck.value }, set deck(v) { deck.value = v },
         get discardPile() { return discardPile.value }, set discardPile(v) { discardPile.value = v },
         get currentPlayerIndex() { return currentPlayerIndex.value }, set currentPlayerIndex(v) { currentPlayerIndex.value = v },
+        get dealerIndex() { return dealerIndex.value }, set dealerIndex(v) { dealerIndex.value = v },
         get direction() { return direction.value }, set direction(v) { direction.value = v },
         get drawStack() { return drawStack.value }, set drawStack(v) { drawStack.value = v },
         get currentColor() { return currentColor.value }, set currentColor(v) { currentColor.value = v },
@@ -243,6 +249,10 @@ export const useGameStore = defineStore('game', () => {
         // DON'T deal cards here - will be done incrementally via dealInitialCards()
 
         currentPlayerIndex.value = 0
+        // House rule: the dealer is the first player's (seat 0) previous seat —
+        // seat 1 in the default counter-clockwise order. A real player: the
+        // opening discard is treated as their play.
+        dealerIndex.value = 1
         direction.value = -1
         drawStack.value = 0
         gameState.value = 'PLAYING'
@@ -316,9 +326,11 @@ export const useGameStore = defineStore('game', () => {
         engine.drawFirstDiscard(engineState, ev, hostRng)
         applyEvents(ev)
 
-        // Dealing complete
+        // Dealing complete. The opening discard may have parked a first-action
+        // on the dealer or victim (7-swap / roulette) — keep those; only a plain
+        // DEALING state resolves to WAITING_FOR_ACTION.
         isDealing.value = false
-        turnState.value = 'WAITING_FOR_ACTION'
+        if (turnState.value === 'DEALING') turnState.value = 'WAITING_FOR_ACTION'
 
     }
 

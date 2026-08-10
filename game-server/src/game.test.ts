@@ -152,6 +152,12 @@ describe('startGame (house-rule defaults)', () => {
         expect(game.engine.direction).toBe(-1)
     })
 
+    it('names the dealer: seat 1, the first player\'s (seat 0) previous seat', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        expect(game.engine.dealerIndex).toBe(1)
+        expect(game.engine.currentPlayerIndex).toBe(0)
+    })
+
     it('deals the full 168-card deck (two zeros per color)', () => {
         const game = makeGame([seat('p-0'), seat('p-1')])
         const s = game.engine

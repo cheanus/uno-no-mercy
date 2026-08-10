@@ -57,6 +57,14 @@ export interface EngineState {
     deck: Card[]
     discardPile: Card[]
     currentPlayerIndex: number
+    /**
+     * House rule: the dealer is a REAL player — the seat one step up from the
+     * first player (seat 0) in the default counter-clockwise order, i.e. seat 1.
+     * The opening discard is treated as the dealer's play, so its effect (and
+     * any first-player actions like the 7-swap or a Skip Everyone turn) lands
+     * on/comes from the dealer.
+     */
+    dealerIndex: number
     direction: 1 | -1
     drawStack: number
     currentColor: CardColor

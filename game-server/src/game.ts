@@ -103,6 +103,10 @@ export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: 
         deck: engine.shuffleDeck(engine.generateFullDeck()),
         discardPile: [],
         currentPlayerIndex: 0,
+        // House rule: the dealer is the first player's (seat 0) previous seat —
+        // seat 1 in the default counter-clockwise order. A real player: the
+        // opening discard is treated as their play.
+        dealerIndex: 1,
         // House rule: play proceeds counter-clockwise by default (reverse flips it).
         direction: -1,
         drawStack: 0,
