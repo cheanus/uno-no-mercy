@@ -166,9 +166,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         const connected = new Set(presentUserIds.value)
         return (view.value?.players ?? []).map(p => p.userId).filter(id => !connected.has(id))
     })
-    const pendingDrawnWildCard = computed(() => view.value?.pendingDrawnWildCard ?? null)
-    // A just-drawn playable (non-wild) card: the owner may play it (only that
-    // card) or pass. Present only while the drawn card awaits a decision.
+    // A just-drawn playable card (wild or not): the owner may play it (only
+    // that card) or pass. Present only while the drawn card awaits a decision.
     const pendingDrawnPlayableCard = computed(() => view.value?.pendingDrawnPlayableCard ?? null)
     // House rule: skips stacked against the current player (0 outside STACKING_SKIP).
     const skipStack = computed(() => view.value?.skipStack ?? 0)
@@ -712,10 +711,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         sendIntent({ kind: 'SET_ROULETTE_COLOR', color })
     }
 
-    async function playDrawnWildCard(color: CardColor) {
-        sendIntent({ kind: 'CHOOSE_DRAWN_WILD_COLOR', color })
-    }
-
     // Decline the freshly drawn playable card — the turn passes.
     async function passTurn() {
         if (!pendingDrawnPlayableCard.value) return
@@ -751,7 +746,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         realtimeStatus,
         actionInProgress,
         suppressDiscardSlam,
-        pendingDrawnWildCard,
         pendingDrawnPlayableCard,
         skipStack,
         presentUserIds,
@@ -773,7 +767,6 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         drawCard,
         swapHands,
         setRouletteColor,
-        playDrawnWildCard,
         passTurn,
         callUno,
         kickPlayer,

@@ -167,14 +167,16 @@
       @select="handleRouletteColorSelect"
     />
 
-    <!-- Drawn Wild Card Color Picker -->
+    <!-- A just-drawn wild the human chose to play — pick its color (the picker
+         shows the card itself). Clearing drawnWildCard cancels back to the
+         PLAY IT / PASS bar. -->
     <ColorPickerModal
-      v-if="mpStore.pendingDrawnWildCard"
+      v-if="drawnWildCard && isMyTurn"
       title="WILD CARD DRAWN"
       subtitle="CHOOSE COLOR TO PLAY"
-      :card="mpStore.pendingDrawnWildCard"
+      :card="drawnWildCard"
       :color-counts="myColorCounts"
-      @select="handleDrawnWildColorSelect"
+      @select="handleDrawnWildSelect"
     />
 
     <!-- Player Select Modal (for Number 7 swap - shows all active opponents) -->
@@ -333,6 +335,9 @@ const discardAllSameColorCards = computed<Card[]>(
 // House-rule chaining: cards + top-card id stashed while the human picks the
 // wild color for the chain's top card (mirrors pendingCard).
 const pendingMulti = ref<{ cards: Card[]; topCardId: string; useDragon?: boolean } | null>(null)
+// A just-drawn wild the human opted to play — parked here while the color is
+// picked; null means back on the PLAY IT / PASS bar.
+const drawnWildCard = ref<Card | null>(null)
 
 // Transient "who played what" feed, driven by the store's broadcast action feed.
 // An opponent caught on 1 card without calling UNO — we can penalize them.
@@ -405,7 +410,9 @@ const amEliminated = computed(() =>
 )
 
 const currentGame = computed(() => mpStore.currentGame)
-const direction = computed(() => currentGame.value?.direction || 1)
+// House rule default is counter-clockwise (-1); the fallback only shows up
+// while no game snapshot exists (lobby / loading).
+const direction = computed(() => currentGame.value?.direction ?? -1)
 const drawStack = computed(() => currentGame.value?.draw_stack || 0)
 useStackEscalation(drawStack)
 const currentColor = computed(() => (currentGame.value?.current_color || 'red') as CardColor)
@@ -604,6 +611,7 @@ watch([gameStatus, opponentLeft], () => {
     showColorPicker.value = false
     pendingCard.value = null
     pendingMulti.value = null
+    drawnWildCard.value = null
     showDiscardAllPicker.value = false
     pendingDiscardAll.value = null
   }
@@ -622,6 +630,7 @@ watch(() => mpStore.selfEliminated, (ko) => {
   showColorPicker.value = false
   pendingCard.value = null
   pendingMulti.value = null
+  drawnWildCard.value = null
   showDiscardAllPicker.value = false
   pendingDiscardAll.value = null
   isShakeActive.value = true
@@ -941,22 +950,31 @@ async function handleRouletteColorSelect(color: CardColor) {
   await mpStore.setRouletteColor(color)
 }
 
-// Handler for drawn wild card color selection
-async function handleDrawnWildColorSelect(color: CardColor) {
-  await mpStore.playDrawnWildCard(color)
-}
-
 // Handler for player swap (Number 7 card)
 async function handleSwapPlayer(playerId: string) {
   await mpStore.swapHands(playerId)
 }
 
-// Handlers for a just-drawn playable card: play it (only it) or pass.
+// Handlers for a just-drawn playable card: play it (only it) or pass. A wild
+// (non-roulette) needs the color first; roulette color is chosen by the victim
+// post-play, exactly like from the hand.
 async function handlePlayDrawn() {
   const card = mpStore.pendingDrawnPlayableCard
   if (!card) return
+  if (card.color === 'wild' && card.type !== 'wildColorRoulette') {
+    drawnWildCard.value = card
+    return
+  }
   mpStore.suppressDiscardSlam = true
   await mpStore.playCard(card)
+}
+
+async function handleDrawnWildSelect(color: CardColor) {
+  const card = drawnWildCard.value
+  drawnWildCard.value = null
+  if (!card) return
+  mpStore.suppressDiscardSlam = true
+  await mpStore.playCard(card, color)
 }
 
 async function handlePassDrawn() {

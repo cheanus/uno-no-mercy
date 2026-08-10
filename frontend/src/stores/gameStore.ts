@@ -46,7 +46,8 @@ export const useGameStore = defineStore('game', () => {
 
     const players = ref<Player[]>([])
     const currentPlayerIndex = ref(0)
-    const direction = ref<1 | -1>(1)
+    // House rule: play proceeds counter-clockwise by default (reverse flips it).
+    const direction = ref<1 | -1>(-1)
 
     const drawStack = ref(0)
     const currentColor = ref<CardColor>('red')
@@ -54,11 +55,8 @@ export const useGameStore = defineStore('game', () => {
     // For Roulette logic
     const rouletteTargetColor = ref<CardColor | null>(null)
 
-    // For draw-until-playable wild card color selection
-    const pendingDrawnWildCard = ref<Card | null>(null)
-
-    // A just-drawn playable (non-wild) card: the human decides whether to play
-    // it (only that card) or pass. Cleared on either choice or a snapshot.
+    // A just-drawn playable card (wild or not): the human decides whether to
+    // play it (only that card) or pass. Cleared on either choice or a snapshot.
     const pendingDrawnPlayCard = ref<Card | null>(null)
 
     const winnerId = ref<string | null>(null)
@@ -119,15 +117,15 @@ export const useGameStore = defineStore('game', () => {
     // Derived, never latched — a stored flag here once stuck visible after the
     // hand grew past 2 (draw penalties), showing a pointless UNO button at 3+
     // cards. Show it only while calling UNO is meaningful: the human's turn at
-    // exactly 2 cards (including choosing a drawn wild's color, since that
-    // play counts as going to 1), or while exposed in a catch window.
+    // exactly 2 cards (including a drawn playable card awaiting play-or-pass,
+    // since playing it counts as going to 1), or while exposed in a catch window.
     const showUnoButton = computed(() => {
         if (gameState.value !== 'PLAYING') return false
         const human = players.value.find(pl => !pl.isBot)
         if (!human || human.isEliminated || hasCalledUno.value[human.id]) return false
         if (catchableId.value === human.id) return true
         return currentPlayer.value?.id === human.id
-            && (turnState.value === 'WAITING_FOR_ACTION' || turnState.value === 'CHOOSING_DRAWN_WILD_COLOR')
+            && turnState.value === 'WAITING_FOR_ACTION'
             && human.hand.length === 2
     })
 
@@ -237,7 +235,7 @@ export const useGameStore = defineStore('game', () => {
         // DON'T deal cards here - will be done incrementally via dealInitialCards()
 
         currentPlayerIndex.value = 0
-        direction.value = 1
+        direction.value = -1
         drawStack.value = 0
         gameState.value = 'PLAYING'
         winnerId.value = null
@@ -250,7 +248,6 @@ export const useGameStore = defineStore('game', () => {
         actionInProgress.value = false
         suppressDiscardSlam.value = false
         pendingDealCard.value = null
-        pendingDrawnWildCard.value = null
         pendingDrawnPlayCard.value = null
         swapInitiatorId.value = null
         skipStack.value = 0
@@ -491,15 +488,14 @@ export const useGameStore = defineStore('game', () => {
 
             if (canPlayCard(card, topCard.value, currentColor.value, 0)) {
                 if (card.color === 'wild') {
-                    // Wilds still need the color choice — modal for the human,
-                    // then an immediate single play.
+                    // A drawn wild still needs a color when played, but the draw
+                    // is play-or-pass like any other: the human may decline and
+                    // keep the card (the color is picked only if actually played).
                     if (!p.isBot) {
-                        pendingDrawnWildCard.value = card
-                        turnState.value = 'CHOOSING_DRAWN_WILD_COLOR'
+                        pendingDrawnPlayCard.value = card
                         return
                     }
-                    let colorToPick: CardColor | undefined
-                    colorToPick = chooseBotColor(p)
+                    const colorToPick = chooseBotColor(p)
                     playerActionPlayCard(card, colorToPick)
                     return
                 }
@@ -523,13 +519,14 @@ export const useGameStore = defineStore('game', () => {
         }
     }
 
-    // House rule: a drawn playable (non-wild) card may be played — only that
-    // card, never chained with the hand.
-    function playDrawnCard() {
+    // House rule: a drawn playable card may be played — only that card, never
+    // chained with the hand. A wild needs the chosen color (the view opens the
+    // color picker before calling this).
+    function playDrawnCard(color?: CardColor) {
         const card = pendingDrawnPlayCard.value
         if (!card) return
         pendingDrawnPlayCard.value = null
-        playerActionPlayCard(card)
+        playerActionPlayCard(card, color)
     }
 
     // Or passed: the turn simply moves on.
@@ -828,7 +825,6 @@ export const useGameStore = defineStore('game', () => {
         currentPlayer,
         topCard,
         rouletteTargetColor,
-        pendingDrawnWildCard,
         pendingDrawnPlayCard,
         showUnoButton,
         catchableId,
@@ -853,7 +849,6 @@ export const useGameStore = defineStore('game', () => {
         acceptSkipStack: acceptSkipStackStore,
         executeRouletteDraw,
         setRouletteColor,
-        playDrawnWildCard,
         callUno,
         isDealing,
         pendingDealCard,
@@ -865,14 +860,5 @@ export const useGameStore = defineStore('game', () => {
         if (engine.setRouletteColor(engineState, color)) {
             executeRouletteDraw()
         }
-    }
-
-    function playDrawnWildCard(color: CardColor) {
-        if (turnState.value !== 'CHOOSING_DRAWN_WILD_COLOR') return
-        const card = pendingDrawnWildCard.value
-        if (!card) return
-        pendingDrawnWildCard.value = null
-        turnState.value = 'WAITING_FOR_ACTION'
-        playerActionPlayCard(card, color)
     }
 })

@@ -45,11 +45,11 @@ function makeState(overrides: Partial<EngineState> = {}): EngineState {
 }
 
 describe('deck composition', () => {
-    it('generates the full 164-card No Mercy deck (plain wilds removed)', () => {
+    it('generates the full 168-card No Mercy deck (plain wilds removed, two zeros per color)', () => {
         const deck = generateFullDeck()
-        expect(deck.length).toBe(164)
+        expect(deck.length).toBe(168)
         const breakdown = getDeckBreakdown(deck)
-        expect(breakdown['number-0']).toBe(4)
+        expect(breakdown['number-0']).toBe(8)
         expect(breakdown['number-5']).toBe(8)
         expect(breakdown['skipEveryone-red']).toBe(3)
         expect(breakdown['discardAll-blue']).toBe(3)

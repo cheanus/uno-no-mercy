@@ -206,7 +206,7 @@ Because `legal_moves` is precomputed from the real rules, an agent cannot make a
 |-------|-------|
 | Info  | `how_to_play`, `get_state`, `wait_for_turn` |
 | Start | `start_single_player`, `create_multiplayer_game`, `join_multiplayer_game`, `start_multiplayer_game` |
-| Moves | `play_card`, `draw_card`, `pick_wild_color`, `call_uno`, `swap_hands`, `skip_swap`, `set_roulette_color`, `select_discard_all_top` |
+| Moves | `play_card`, `draw_card`, `call_uno`, `swap_hands`, `skip_swap`, `set_roulette_color`, `select_discard_all_top` |
 | Exit  | `leave_game` |
 
 ### Surfaces

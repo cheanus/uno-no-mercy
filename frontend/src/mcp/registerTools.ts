@@ -139,11 +139,6 @@ export function registerMcpTools(pinia: Pinia): void {
         return false
     }
 
-    const pendingDrawnWild = (): Card | null => {
-        if (mode() === 'multi') return (mp.pendingDrawnWildCard as Card | null) ?? null
-        return (sp.pendingDrawnWildCard as Card | null) ?? null
-    }
-
     const pendingDrawnPlayable = (): Card | null => {
         if (mode() === 'multi') return (mp.pendingDrawnPlayableCard as Card | null) ?? null
         return (sp.pendingDrawnPlayCard as Card | null) ?? null
@@ -242,16 +237,14 @@ export function registerMcpTools(pinia: Pinia): void {
             return { action: 'start_or_join', options: null }
         }
         if (!isMyTurn()) return { action: 'wait_for_turn', options: null }
-        if (pendingDrawnWild()) {
-            return { action: 'choose_wild_color', options: { colors: COLORS } }
-        }
         if (pendingDrawnPlayable()) {
-            // A drawn playable card: play it (only that card) or pass.
+            // A drawn playable card (wild or not): play it (only that card,
+            // with a color for wilds) or pass.
             const card = pendingDrawnPlayable()!
             return {
                 action: 'play_or_pass_drawn',
                 options: {
-                    card: { id: card.id, color: card.color, type: card.type, value: card.value, needs_color: false },
+                    card: { id: card.id, color: card.color, type: card.type, value: card.value, needs_color: card.color === 'wild' },
                 },
             }
         }
@@ -372,7 +365,7 @@ export function registerMcpTools(pinia: Pinia): void {
         return new Promise((resolve) => {
             let settled = false
             const stop = watch(
-                () => [mode(), isMyTurn(), turnStateOf(), pendingDrawnWild()?.id],
+                () => [mode(), isMyTurn(), turnStateOf(), pendingDrawnPlayable()?.id],
                 () => {
                     if (!settled && actionable()) {
                         settled = true
@@ -592,23 +585,6 @@ export function registerMcpTools(pinia: Pinia): void {
             },
         },
         {
-            name: 'pick_wild_color',
-            description: 'Choose the color for a wild card you just drew and are about to play.',
-            inputSchema: {
-                type: 'object',
-                properties: { color: { type: 'string', enum: COLORS } },
-                required: ['color'],
-            },
-            handler: async (args) => {
-                requireMyTurn()
-                if (!pendingDrawnWild()) throw new Error('No drawn wild card is waiting for a color.')
-                const c = requireColor(args.color)
-                if (mode() === 'multi') await mp.playDrawnWildCard(c)
-                else sp.playDrawnWildCard(c)
-                return buildState()
-            },
-        },
-        {
             name: 'call_uno',
             description: 'Call UNO. Do this when you are about to be left with one card to avoid a penalty.',
             inputSchema: noArgs,
@@ -707,9 +683,6 @@ export function registerMcpTools(pinia: Pinia): void {
                 break
             case 'play_or_pass_drawn':
                 names.push('play_card', 'pass_drawn_card')
-                break
-            case 'choose_wild_color':
-                names.push('pick_wild_color')
                 break
             case 'choose_swap_target':
                 names.push('swap_hands')

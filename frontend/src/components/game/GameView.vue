@@ -111,7 +111,7 @@
       <!-- House rule: a drawn playable card — play it (only that card) or pass. -->
       <Transition name="catch-pop">
         <div v-if="store.pendingDrawnPlayCard && isMyTurn" class="drawn-choice">
-          <button class="catch-btn" @click="store.playDrawnCard()">PLAY IT</button>
+          <button class="catch-btn" @click="handleDrawnPlay">PLAY IT</button>
           <button class="pass-btn" @click="store.passDrawnCard()">PASS</button>
         </div>
       </Transition>
@@ -140,13 +140,16 @@
       @select="(c) => store.setRouletteColor(c)"
     />
 
+    <!-- A just-drawn wild the human chose to play — pick its color (the
+         picker shows the card itself). Clearing drawnWildCard cancels back to
+         the PLAY IT / PASS bar. -->
     <ColorPickerModal
-      v-if="store.turnState === 'CHOOSING_DRAWN_WILD_COLOR' && isMyTurn"
+      v-if="drawnWildCard && isMyTurn"
       title="WILD CARD DRAWN"
       subtitle="CHOOSE COLOR TO PLAY"
-      :card="store.pendingDrawnWildCard"
+      :card="drawnWildCard"
       :color-counts="myColorCounts"
-      @select="(c) => store.playDrawnWildCard(c)"
+      @select="handleDrawnWildSelect"
     />
 
     <!-- Wild played from hand — color picker moved up from PlayerHand. -->
@@ -252,6 +255,9 @@ const discardAllSameColorCards = computed<CardType[]>(
 // House-rule chaining: cards + top-card id stashed while the human picks the
 // wild color for the chain's top card (mirrors pendingWildCard).
 const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string; useDragon?: boolean } | null>(null)
+// A just-drawn wild the human opted to play — parked here while the color is
+// picked; null means back on the PLAY IT / PASS bar.
+const drawnWildCard = ref<CardType | null>(null)
 
 // Predicate handed to HandFan — mirrors the old in-hand canPlay, store-driven.
 // STACKING_SKIP lets the human counter with skip cards only — or with reverses
@@ -341,6 +347,25 @@ function handleWildColorSelect(color: CardColor) {
   }
 }
 
+// PLAY IT on a just-drawn card: a wild (non-roulette) needs the color first;
+// roulette color is chosen by the victim post-play, exactly like from the hand.
+function handleDrawnPlay() {
+  const card = store.pendingDrawnPlayCard
+  if (!card) return
+  if (card.color === 'wild' && card.type !== 'wildColorRoulette') {
+    drawnWildCard.value = card
+    return
+  }
+  store.playDrawnCard()
+}
+
+function handleDrawnWildSelect(color: CardColor) {
+  const card = drawnWildCard.value
+  drawnWildCard.value = null
+  if (!card) return
+  store.playDrawnCard(color)
+}
+
 // Safety: close the wild picker if the turn changes or the game ends. The
 // getter touches only store state (isMyTurn is declared later — reading it here
 // would hit the temporal dead zone); the callback checks it at runtime.
@@ -349,6 +374,9 @@ watch(() => [store.turnState, store.currentPlayerIndex, store.gameState], () => 
     showColorPicker.value = false
     pendingWildCard.value = null
     pendingMultiPlay.value = null
+  }
+  if (drawnWildCard.value && (!isMyTurn.value || store.gameState === 'GAME_OVER')) {
+    drawnWildCard.value = null
   }
   if (showDiscardAllPicker.value && (!isMyTurn.value || store.gameState === 'GAME_OVER')) {
     showDiscardAllPicker.value = false

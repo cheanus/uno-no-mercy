@@ -87,7 +87,6 @@ function playingView(overrides: Partial<PersonalView> = {}): PersonalView {
         discardCount: 12,
         rouletteTargetColor: null,
         pendingDrawnPlayableCard: null,
-        pendingDrawnWildCard: null,
         winnerId: null,
         ...overrides,
     }

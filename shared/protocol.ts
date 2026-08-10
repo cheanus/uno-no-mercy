@@ -16,7 +16,6 @@ export type IntentAction =
     | { kind: 'DRAW' }
     | { kind: 'ACCEPT_SKIP_STACK' }
     | { kind: 'PASS_TURN' }
-    | { kind: 'CHOOSE_DRAWN_WILD_COLOR'; color: CardColor }
     | { kind: 'SET_ROULETTE_COLOR'; color: CardColor }
     | { kind: 'SWAP_HANDS'; targetUserId: string }
     | { kind: 'CALL_UNO' }
@@ -82,10 +81,8 @@ export interface PersonalView {
     deckCount: number
     discardCount: number
     rouletteTargetColor: CardColor | null
-    /** Only present for the player who drew a playable non-wild they may play or pass. */
+    /** Only present for the player who drew a playable card (wild or not) they may play or pass. */
     pendingDrawnPlayableCard: Card | null
-    /** Only present for the player who drew a playable wild. */
-    pendingDrawnWildCard: Card | null
     winnerId: string | null
 }
 

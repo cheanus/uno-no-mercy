@@ -70,7 +70,6 @@ describe('initializeGame', () => {
         store.suppressDiscardSlam = true
         store.pendingDealCard = { playerId: 'p-0', card: red5 }
         store.pendingDrawnPlayCard = red5
-        store.pendingDrawnWildCard = red5
 
         store.initializeGame(['You', 'Bot'])
 
@@ -78,7 +77,6 @@ describe('initializeGame', () => {
         expect(store.suppressDiscardSlam).toBe(false)
         expect(store.pendingDealCard).toBeNull()
         expect(store.pendingDrawnPlayCard).toBeNull()
-        expect(store.pendingDrawnWildCard).toBeNull()
     })
 })
 

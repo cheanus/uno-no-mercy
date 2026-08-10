@@ -18,7 +18,8 @@ export function generateFullDeck(): Card[] {
     const colors: CardColor[] = ['red', 'blue', 'green', 'yellow']
 
     colors.forEach(color => {
-        // Number Cards: 0 (1 of each), 1-9 (2 of each)
+        // Number Cards: 0 (2 of each), 1-9 (2 of each) — 168 total deck
+        deck.push(createCard(color, 'number', 0))
         deck.push(createCard(color, 'number', 0))
         for (let i = 1; i <= 9; i++) {
             deck.push(createCard(color, 'number', i))

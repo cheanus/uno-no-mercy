@@ -25,9 +25,7 @@ export function emptyStats(): PlayerGameStats {
 
 export interface GameRecord {
     engine: EngineState
-    /** Card drawn via draw-one that is a wild — waiting for its color. */
-    pendingDrawnWildCardId: string | null
-    /** Card drawn via draw-one that is playable — the owner may play it or pass. */
+    /** Card drawn via draw-one that is playable (wild or not) — the owner may play it or pass. */
     pendingDrawnPlayableCardId: string | null
     startedAt: number
     /** Per-player stats, persisted to game_results at game end. */
@@ -102,7 +100,8 @@ export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: 
         deck: engine.shuffleDeck(engine.generateFullDeck()),
         discardPile: [],
         currentPlayerIndex: 0,
-        direction: 1,
+        // House rule: play proceeds counter-clockwise by default (reverse flips it).
+        direction: -1,
         drawStack: 0,
         currentColor: 'red',
         turnState: 'WAITING_FOR_ACTION',
@@ -131,7 +130,7 @@ export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: 
     }
 
     return {
-        game: { engine: s, pendingDrawnWildCardId: null, pendingDrawnPlayableCardId: null, startedAt: Date.now(), stats, resultsLogged: false },
+        game: { engine: s, pendingDrawnPlayableCardId: null, startedAt: Date.now(), stats, resultsLogged: false },
         events: [{ t: 'STARTED' }, ...translateEngineEvents(ev)],
     }
 }
@@ -242,24 +241,6 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             return resolveDraw(game, userId)
         }
 
-        case 'CHOOSE_DRAWN_WILD_COLOR': {
-            if (s.turnState !== 'CHOOSING_DRAWN_WILD_COLOR' || !game.pendingDrawnWildCardId) return invalid
-            const cardId = game.pendingDrawnWildCardId
-            const card = engine.currentPlayer(s)?.hand.find(c => c.id === cardId)
-            game.pendingDrawnWildCardId = null
-            s.turnState = 'WAITING_FOR_ACTION'
-            if (!card) return invalid
-            const res = engine.playCard(s, userId, cardId, { selectedColor: action.color })
-            if (!res.ok) return invalid
-            return {
-                ok: true,
-                events: [
-                    { t: 'CARD_PLAYED', by: userId, card, chosenColor: action.color },
-                    ...translateEngineEvents(res.events),
-                ],
-            }
-        }
-
         case 'SET_ROULETTE_COLOR': {
             if (!engine.setRouletteColor(s, action.color)) return invalid
             // Resolve the whole spin synchronously; clients pace the reveal
@@ -304,9 +285,10 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
 /**
  * DRAW resolves server-side exactly like single-player:
  *  - facing a stack: draw it all (mercy may fire mid-stack), then pass the turn
- *  - otherwise: draw ONE card; a playable non-wild auto-plays, a playable
- *    wild parks in CHOOSING_DRAWN_WILD_COLOR for the owner's color choice, and
- *    a non-playable draw passes the turn
+ *  - otherwise: draw ONE card; a playable card (wild or not) parks in
+ *    pendingDrawnPlayableCardId for the owner's play-or-pass choice (a wild
+ *    only needs a color if actually played — PLAY_CARD carries it), and a
+ *    non-playable draw passes the turn
  */
 function resolveDraw(game: GameRecord, userId: string): IntentResult {
     const s = game.engine
@@ -329,10 +311,9 @@ function resolveDraw(game: GameRecord, userId: string): IntentResult {
     }
 
     // Draw ONE card (house rule — no draw-until-playable). The owner may play
-    // it (only that card, never chained) or pass. A playable wild parks in
-    // CHOOSING_DRAWN_WILD_COLOR for the owner's color choice; a playable
-    // non-wild parks in pendingDrawnPlayableCardId until PLAY_CARD or
-    // PASS_TURN; otherwise the turn passes.
+    // it (only that card, never chained) or pass — wild or not. Playable draws
+    // park in pendingDrawnPlayableCardId until PLAY_CARD (with a color for
+    // wilds) or PASS_TURN; otherwise the turn passes.
     const top = engine.topCard(s)
     if (!top) { engine.advanceTurn(s, ev); return { ok: true, events: [...events, ...translateEngineEvents(ev)] } }
     const card = engine.drawCardToHand(s, userId, ev)
@@ -341,12 +322,7 @@ function resolveDraw(game: GameRecord, userId: string): IntentResult {
         return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
     }
     if (engine.canPlayCard(card, top, s.currentColor, 0)) {
-        if (card.color === 'wild') {
-            game.pendingDrawnWildCardId = card.id
-            s.turnState = 'CHOOSING_DRAWN_WILD_COLOR'
-            return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
-        }
-        // Playable non-wild: park it — the owner decides (play or pass).
+        // Playable (wild or not): park it — the owner decides (play or pass).
         game.pendingDrawnPlayableCardId = card.id
         return { ok: true, events: [...events, ...translateEngineEvents(ev)] }
     }
@@ -407,12 +383,6 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
             continue
         }
 
-        if (s.turnState === 'CHOOSING_DRAWN_WILD_COLOR' && game.pendingDrawnWildCardId) {
-            const res = applyIntent(game, userId, { kind: 'CHOOSE_DRAWN_WILD_COLOR', color: engine.getWildCardColor(hand) })
-            out.push(...res.events)
-            if (!res.ok) break
-            continue
-        }
         if (s.turnState === 'CHOOSING_PLAYER_TO_SWAP') {
             // A 7 is a mandatory swap — an absent player just picks the first
             // eligible opponent (no skip path exists anymore).
@@ -564,7 +534,7 @@ export function personalView(
             you: null,
             currentPlayerId: null,
             turnState: 'WAITING_FOR_ACTION',
-            direction: 1,
+            direction: -1,
             drawStack: 0,
             skipStack: 0,
             currentColor: 'red',
@@ -573,7 +543,6 @@ export function personalView(
             discardCount: 0,
             rouletteTargetColor: null,
             pendingDrawnPlayableCard: null,
-            pendingDrawnWildCard: null,
             winnerId: null,
         }
     }
@@ -593,9 +562,6 @@ export function personalView(
         calledUno: !!s.hasCalledUno[p.id],
     }))
 
-    const pendingWild = game.pendingDrawnWildCardId && isChooser
-        ? me?.hand.find(c => c.id === game.pendingDrawnWildCardId) ?? null
-        : null
     const pendingPlay = game.pendingDrawnPlayableCardId && isChooser
         ? me?.hand.find(c => c.id === game.pendingDrawnPlayableCardId) ?? null
         : null
@@ -617,7 +583,6 @@ export function personalView(
         discardCount: s.discardPile.length,
         rouletteTargetColor: s.rouletteTargetColor,
         pendingDrawnPlayableCard: pendingPlay,
-        pendingDrawnWildCard: pendingWild,
         winnerId: s.winnerId,
     }
 }

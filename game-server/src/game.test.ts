@@ -145,6 +145,20 @@ describe('PLAY_CARD discard-all dump', () => {
     })
 })
 
+describe('startGame (house-rule defaults)', () => {
+    it('starts counter-clockwise (direction -1) — Reverse flips it', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        expect(game.engine.direction).toBe(-1)
+    })
+
+    it('deals the full 168-card deck (two zeros per color)', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const s = game.engine
+        const inHands = s.players.reduce((sum, p) => sum + p.hand.length, 0)
+        expect(s.deck.length + s.discardPile.length + inHands).toBe(168)
+    })
+})
+
 describe('ACCEPT_SKIP_STACK', () => {
     it('accepts ONE skip token, reports it, and leaves the rest travelling', () => {
         const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
@@ -341,7 +355,7 @@ describe('DRAW (single-card house rule)', () => {
         expect(res.ok).toBe(false)
     })
 
-    it('a playable wild draw parks in the color-choice state', () => {
+    it('a playable wild draw also parks for play-or-pass (wilds are never forced)', () => {
         const game = makeGame([seat('p-0'), seat('p-1')])
         const r5 = card('r5', 'red', 'number', 5)
         rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-w6', 'wild', 'draw6')])
@@ -349,8 +363,32 @@ describe('DRAW (single-card house rule)', () => {
         const res = applyIntent(game, 'p-0', { kind: 'DRAW' })
 
         expect(res.ok).toBe(true)
-        expect(game.pendingDrawnWildCardId).toBe('d-w6')
-        expect(game.engine.turnState).toBe('CHOOSING_DRAWN_WILD_COLOR')
+        // Same play-or-pass parking as a playable non-wild — no forced color state.
+        expect(game.pendingDrawnPlayableCardId).toBe('d-w6')
+        expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
+
+        // Playing it needs the chosen color (like any wild) and works.
+        const play = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'd-w6', chosenColor: 'blue' })
+        expect(play.ok).toBe(true)
+        expect(game.pendingDrawnPlayableCardId).toBeNull()
+        expect(engine.topCard(game.engine)!.id).toBe('d-w6')
+        expect(game.engine.currentColor).toBe('blue')
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5'])
+        expect(game.engine.currentPlayerIndex).toBe(1)
+    })
+
+    it('PASS_TURN also declines a drawn wild, keeping it in hand', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const r5 = card('r5', 'red', 'number', 5)
+        rig(game, [r5], card('top5', 'red', 'number', 5), 'red', [card('d-w6', 'wild', 'draw6')])
+        applyIntent(game, 'p-0', { kind: 'DRAW' })
+
+        const res = applyIntent(game, 'p-0', { kind: 'PASS_TURN' })
+
+        expect(res.ok).toBe(true)
+        expect(game.pendingDrawnPlayableCardId).toBeNull()
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5', 'd-w6'])
+        expect(game.engine.currentPlayerIndex).toBe(1)
     })
 })
 

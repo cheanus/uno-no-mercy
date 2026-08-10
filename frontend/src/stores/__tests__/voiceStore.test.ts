@@ -123,7 +123,7 @@ function lobbyView(): PersonalView {
         currentPlayerId: null, turnState: 'WAITING_FOR_ACTION', direction: 1, drawStack: 0,
         skipStack: 0,
         currentColor: 'red', discardTop: null, deckCount: 0, discardCount: 0,
-        rouletteTargetColor: null, pendingDrawnPlayableCard: null, pendingDrawnWildCard: null,
+        rouletteTargetColor: null, pendingDrawnPlayableCard: null,
         winnerId: null,
     }
 }
