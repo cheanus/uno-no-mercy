@@ -9,10 +9,12 @@ export const DEFAULT_STACKING_MODE: StackingMode = 'official'
 /**
  * Checks if a card can be played on top of the current top card.
  *
- * One house-rule set (no stacking-mode selector anymore): a draw card answers
- * a stack only if its draw value >= the top card's draw value, and a colored
- * draw card must also match the live color or the top card's type. Wild draw
- * cards are held to the same draw-value bar (never stack for free).
+ * One house-rule set (no stacking-mode selector anymore): official No Mercy
+ * stacking — a draw card answers a stack with an equal-or-higher draw value,
+ * and nothing else does. Color and type play no role on a stack: a colored
+ * draw4 can pile onto a Wild Reverse Draw 4 whatever the live color is (the
+ * WRD4 has no color to match), and two colored draw4s can chain as one family.
+ * Wild draw cards are held to the same draw-value bar (never stack for free).
  */
 export function canPlayCard(
     card: Card,
@@ -25,13 +27,6 @@ export function canPlayCard(
     if (drawStack > 0) {
         const drawVal = getDrawValue(card)
         if (drawVal <= 0) return false
-
-        // Colored draw cards must also match the top card's color or type when
-        // stacking (red draw4 can't stack on red draw2; blue draw2 can, via type).
-        if (card.color !== 'wild') {
-            if (card.color !== currentColor && card.type !== topCard.type) return false
-        }
-
         return drawVal >= getDrawValue(topCard)
     }
 
