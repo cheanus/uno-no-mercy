@@ -48,6 +48,8 @@ pnpm preview        # serve the production build
 
 Env: `frontend/.env` (copy `.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_GAME_SERVER_URL` (defaults to the production Worker). Optional `VITE_SUPABASE_PROXY_URL` switches the client to the proxy. `.env` is gitignored — never commit it.
 
+- The Supabase Management API token (`sbp_…`, full project control) is kept **as a comment** in `frontend/.env` for manual ops (e.g. running SQL via `POST https://api.supabase.com/v1/projects/<ref>/database/query`). Keep it out of any `VITE_`-prefixed variable — those ship into the public frontend bundle. Never write the token value into version-controlled files (including this one). Revoke/replace at Dashboard → Account → Access Tokens.
+
 Deploy: Cloudflare Pages auto-deploys `main` (repo root, output `frontend/dist`). **The game-server Worker is NOT auto-deployed** — merging only ships the SPA; run `cd game-server && pnpm deploy` explicitly (needs `npx wrangler login` or `CLOUDFLARE_API_TOKEN`), then smoke-check `curl https://uno-game-server.shekhaliul44.workers.dev/health`.
 
 ## Code Conventions & Common Patterns
