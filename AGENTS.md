@@ -4,7 +4,7 @@
 
 Real-time multiplayer "UNO No Mercy" web game: every brutal No Mercy card (Draw 6/10 stacking, Skip Everyone, Discard All, Color Roulette, 7-swap, 0-rotate, 25-card Mercy elimination) in a fast browser game. No login required (Supabase anonymous auth); 2–10 player rooms; VS-Bot single-player; AI agents can play a seat via built-in WebMCP tools.
 
-This is a **personal fork** worked on directly on `main`: use pnpm, commit after each coherent change. Upstream conventions (npm/CI) stay untouched.
+This is a **personal 村规 (house-rule) fork**. Work happens on the `mine` branch; `main` is a pure mirror of upstream — update it only via `git fetch official && git branch -f main official/main`, never commit directly to `main`. Use pnpm; commit after each coherent change. Upstream conventions (npm/CI) stay untouched.
 
 ## Architecture & Data Flow
 
@@ -24,7 +24,7 @@ WebMCP layer (`frontend/src/mcp/`) wraps the live Pinia stores; lazy-loaded SDK;
 
 - `frontend/` — the SPA. `src/stores/` (Pinia), `src/components/` (`game/`, `ui/`), `src/composables/` (`useX`), `src/utils/` (rules, card generator, helpers), `src/mcp/`, `src/lib/supabase.ts`, `src/assets/` (generated card SVGs + webp).
 - `shared/` — game engine (`engine/{types,rules,deck,engine,index}.ts`) + `protocol.ts`. No package.json; consumed via TS path aliases `@engine`, `@protocol`.
-- `game-server/` — Worker: `src/{index,game,auth,seats,roomGc,voice}.ts`.
+- `game-server/` — Worker: `src/{index,game,auth,seats,roomGc,catchWindows,directory,voice}.ts`. `catchWindows.ts` is the per-player UNO catch-window logic (pure, vitest-covered); `directory.ts` powers the landing-page live-tables strip.
 - `supabase/` — SQL files run manually in the Supabase SQL Editor (additive, ordered) + `migrations/`.
 - `functions/` — Cloudflare **Pages Functions at the repo root** (the Pages project root is the repo root, output `frontend/dist`): `p/[code].js` (OG-tag rewrite), `api/geo.js` (country echo). A `frontend/functions/` dir would be silently ignored.
 - `supabase-proxy/` — optional Worker reverse-proxying Supabase traffic (incl. Realtime WS) for blocked regions.
@@ -46,11 +46,16 @@ pnpm preview        # serve the production build
 
 `game-server/`: `pnpm dev` (`wrangler dev`), `pnpm deploy` (`wrangler deploy`), `pnpm typecheck` (`tsc --noEmit`). `supabase-proxy/`: `pnpm dev` / `pnpm deploy`.
 
-Env: `frontend/.env` (copy `.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_GAME_SERVER_URL` (defaults to the production Worker). Optional `VITE_SUPABASE_PROXY_URL` switches the client to the proxy. `.env` is gitignored — never commit it.
+Env: `frontend/.env` (copy `.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_GAME_SERVER_URL` (points at the fork's own Worker — see Deploy). Optional `VITE_SUPABASE_PROXY_URL` switches the client to the proxy. `.env` is gitignored — never commit it.
+
+**Project consistency trap:** the frontend signs users into `VITE_SUPABASE_URL`, and the game-server Worker introspects every auth token against ITS configured Supabase project (`game-server/wrangler.toml` `[vars]`, or `.dev.vars` locally). They MUST be the same project or every login is rejected. Never point `VITE_GAME_SERVER_URL` at the upstream worker (`uno-game-server.shekhaliul44.workers.dev`) — besides being someone else's infrastructure, it introspects against a different project than this fork's frontend.
 
 - The Supabase Management API token (`sbp_…`, full project control) is kept **as a comment** in `frontend/.env` for manual ops (e.g. running SQL via `POST https://api.supabase.com/v1/projects/<ref>/database/query`). Keep it out of any `VITE_`-prefixed variable — those ship into the public frontend bundle. Never write the token value into version-controlled files (including this one). Revoke/replace at Dashboard → Account → Access Tokens.
 
-Deploy: Cloudflare Pages auto-deploys `main` (repo root, output `frontend/dist`). **The game-server Worker is NOT auto-deployed** — merging only ships the SPA; run `cd game-server && pnpm deploy` explicitly (needs `npx wrangler login` or `CLOUDFLARE_API_TOKEN`), then smoke-check `curl https://uno-game-server.shekhaliul44.workers.dev/health`.
+Deploy (fork-specific — nothing is auto-deployed; the repo has no GitHub connection, deploys are manual CLI):
+- **Frontend → Pages:** `cd frontend && pnpm build`, then from the repo ROOT (so the root-level `functions/` gets bundled): `npx wrangler pages deploy frontend/dist --project-name uno-no-mercy --branch mine`. The Pages project's production branch is `mine` (NOT `main`) — deploying without `--branch` follows the current git branch and lands on a branch alias instead of the production URL. Custom domain: `uno.caveallegory.cn` (CNAME at Tencent DNS → `uno-no-mercy-ecd.pages.dev`; Pages provisions its own certificate, no interaction with the Let's Encrypt wildcard on the Tencent server).
+- **Worker → Cloudflare:** `cd game-server && pnpm deploy` (needs `wrangler login` or `CLOUDFLARE_API_TOKEN`), then smoke-check `curl https://uno-game-server.lin-pyw.workers.dev/health`.
+- **Every new frontend origin must be added to the worker's `corsOrigin` allowlist** (`game-server/src/index.ts`) and the worker redeployed — browsers reject worker calls with `Failed to fetch` otherwise. The Pages project subdomain carries a random `-ecd` suffix that matches no upstream pattern, and edge propagation means the new `Access-Control-Allow-Origin` header can lag the deploy by a minute.
 
 ## Code Conventions & Common Patterns
 
@@ -61,6 +66,7 @@ Deploy: Cloudflare Pages auto-deploys `main` (repo root, output `frontend/dist`)
 - UI: icons from `lucide-vue-next` — never emoji glyphs in UI chrome (country-flag emoji on leaderboards/profiles excepted). Color-zoned: hazard yellow = daily/streak, alert red = primary create, neon cyan = multiplayer, neutral = practice/meta.
 - CSS: Tailwind v4 `@theme static` in `frontend/src/style.css` is the single token source. Spacing scale is `--spacing-0..4` then `6, 8, 12, 16, 24` — there is **no** `--spacing-5`/7/9. An undefined CSS var silently invalidates its declaration (e.g. `padding: var(--spacing-4) var(--spacing-5)` → zero padding). After using any unconfirmed token, verify computed style in the browser.
 - Supabase errors: feature-detect every `SECURITY DEFINER` RPC (probe once, hide the surface on error) — copy `frontend/src/composables/useRanks.ts` / `useLeaderboard.ts` / `useProfile.ts`. Never widen `game_results` RLS; public reads go through definer functions.
+- **匿名不落库 (house rule):** anonymous guests can play but their results are NEVER persisted. TWO write paths must both filter: server-side `persistResults` (multiplayer — the anonymous flag rides the roster from `verifySupabaseToken`'s `isAnonymous`, rows built by the pure, tested `buildResultRows`) and client-side `logGameResults` (single-player/daily — skips when `supabase.auth.getUser()` reports `user.is_anonymous`). Consequence: leaderboards / daily / achievements only ever contain claimed accounts; a guest's pre-CLAIM games vanish once they convert (`linkIdentity` keeps the same user id).
 - Async: stores expose async actions; multiplayer intents are optimistic with rollback on server error; reconnect uses exponential backoff.
 - Hard-won operational notes (CSS gotchas, Pages/Supabase pitfalls, data-quality gates) also live in `CLAUDE.md` — read it before touching CSS, Supabase SQL, or deploys.
 
@@ -79,8 +85,8 @@ Deploy: Cloudflare Pages auto-deploys `main` (repo root, output `frontend/dist`)
 
 - **pnpm** everywhere (`frontend/pnpm-lock.yaml` + `frontend/pnpm-workspace.yaml`). Never `npm install`. Do not commit changes to the upstream `package-lock.json` files, and do not touch `.github/workflows/ci.yml` (CI uses `npm ci` — upstream's flow, works in GitHub).
 - Node 18+ (CI runs Node 22). Vite 7, Vitest 4, `vue-tsc`, Tailwind CSS 4, GSAP (plugins CSSPlugin/Flip/MotionPathPlugin registered in `main.ts`; global reduced-motion guard).
-- Git: work directly on `main`; commit after each coherent change with a descriptive message; `.env` stays untracked.
-- Cloudflare: game-server deploy is manual and interactive (`wrangler login`); verify with `/health` afterward.
+- Git: work on `mine` (the 村规 fork branch); `main` mirrors `official/main` — refresh with `git fetch official && git branch -f main official/main`. Commit after each coherent change with a descriptive message; `.env` stays untracked. When merging upstream: `git merge official/main` on `mine`; the engine/protocol/game.ts have no upstream deltas, so conflicts concentrate in frontend/branding surfaces — resolve keeping the fork's rules (single official stacking stays pinned; UNO call-word and branding follow upstream's Open Mercy naming).
+- Cloudflare: game-server deploy is manual (`wrangler login` persists to `~/.config/.wrangler/config/default.toml` on this machine); verify with `/health` afterward. `/health` fields: `resultsPersistence` = the `SUPABASE_SERVICE_KEY` wrangler secret (set via `wrangler secret put`, stdin-piped); `voice` = RealtimeKit secrets (unset → `voice:false`, JOIN VOICE answers `voice-unavailable` — harmless).
 
 ## Testing & QA
 

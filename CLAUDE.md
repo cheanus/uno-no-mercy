@@ -61,3 +61,37 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 ## Data quality
 
 - Multiplayer walkover wins (every opponent left) record near-zero cards played and seconds-long durations. Speed/efficiency records and achievements gate on `cards_played_total >= 5` - keep that filter consistent between SQL (`public_profile`, `weekly_spotlights`) and `frontend/src/utils/achievements.ts`, which has an agreement test suite for exactly this.
+
+## Fork bring-up notes (2026-08, live deployment)
+
+Operational knowledge from taking this fork live (Pages + custom domain + worker + Supabase). The upstream sections above remain valid; these are the fork-specific traps.
+
+### Supabase Management API (token = `sbp_…` in `frontend/.env` comment)
+
+- Run SQL: `POST https://api.supabase.com/v1/projects/<ref>/database/query` with `{"query": "…"}` — DDL returns HTTP 201 + `[]`. Useful for schema checks AND ops (delete rows, auth config).
+- Read the service-role key without the dashboard: `GET /v1/projects/<ref>/api-keys` returns `[{name: "anon",…}, {name: "service_role",…}]`. Pipe it straight into `wrangler secret put SUPABASE_SERVICE_KEY` via stdin — never echo it.
+- **Auth config field names differ from the docs you'd guess:** redirect allow list is `uri_allow_list` (comma-separated STRING, not an array), manual linking is `security_manual_linking_enabled` — not `redirect_allow_list` / `manual_linking_enabled` (those PATCH silently no-op). `site_url` was still `http://localhost:3000` on a fresh project — must be set to the production URL for OAuth/email links.
+- Anonymous users: `auth.users.is_anonymous = true` (also `app_metadata.provider = 'anon'`). The worker's `verifySupabaseToken` reads it from `/auth/v1/user` — keep it in sync if Supabase changes the response shape.
+
+### wrangler / Cloudflare
+
+- OAuth creds live at `~/.config/.wrangler/config/default.toml` (XDG path), NOT `~/.wrangler/`. `wrangler login` in a PTY prints a URL and waits for the localhost:8976 callback — the browser must be on the SAME machine.
+- wrangler 4.84 has no `pages project update` subcommand — change the production branch via `PATCH /accounts/<id>/pages/projects/<name>` `{"production_branch": …}`.
+- **`wrangler pages deploy` branch semantics:** the production URL serves whichever deployment matches the project's production branch name. Deploy with `--branch <production_branch>` explicitly; without it wrangler uses the current git branch and the deploy lands on `<branch>.<project>.pages.dev` instead.
+- Run `wrangler pages deploy frontend/dist` from the REPO ROOT or the root-level `functions/` won't be bundled (a silent SPA-fallback trap — verify function routes by curling them after deploy, e.g. `/api/geo` must return JSON not HTML).
+- `wrangler secret put NAME` accepts the value on stdin (`printf '%s' "$KEY" | wrangler secret put NAME`). Proxy-flavored network blips show up as `fetch failed` — retry.
+- Pages custom domain on external DNS: just a CNAME at the DNS provider (`uno.caveallegory.cn → uno-no-mercy-ecd.pages.dev`); Pages provisions its own certificate (google CA here), no interaction with a Let's Encrypt wildcard on another server. Check CAA records first (none here).
+- The Pages project subdomain is `uno-no-mercy-ecd.pages.dev` — the `-ecd` suffix means it matches NO upstream CORS pattern. Any new frontend origin (custom domain, branch alias) must be added to `corsOrigin()` in `game-server/src/index.ts` and the worker redeployed; the new `Access-Control-Allow-Origin` header can lag the deploy ~1 min at the edge. Symptom: browser `Failed to fetch` while `curl` works.
+
+### Multiplayer E2E in a browser (window.__unoMcp)
+
+- `window.__unoMcp.callTool(name, args)` reaches EVERY tool even when `listTools` filters by the current game state — use it to script rooms.
+- **Two tabs on the same origin share the anonymous Supabase session** (localStorage) — the server then sees one unique user and `start` fails `need-players`. Use two different origins: `http://localhost:5173` vs `http://[::1]:5173` (this machine's vite binds IPv6 `::1`; `127.0.0.1` needs `--host`) for local dev, or the Pages root vs a branch alias (`mine.uno-no-mercy-ecd.pages.dev`) for prod. The branch alias is a legit different origin.
+- Time-sensitive assertions (receiver-UNO 3s grace, 8s catch backstop) fail if orchestrated across turns with model latency — run both sides' scripts in ONE parallel batch with in-page polling, and measure from the triggering call.
+- `listTools` reflects only the currently-legal subset; the full catalog (`play_card`, `swap_hands`, …) still works via `callTool` (handlers self-guard).
+
+### Upstream residue to watch after a merge
+
+- The Open Mercy rebrand hardcodes `open-mercy.com` in `frontend/index.html` (canonical/og/twitter/JSON-LD), the SEO pages (`frontend/public/rules/*`, `privacy/`), share components, `frontend/src/utils/dailyChallenge.ts`, `frontend/scripts/killOgTemplate.html`, and the `/p/` `/k/` Pages Functions. After any upstream merge, re-grep `open-mercy.com` and swap to the fork's domain (`uno.caveallegory.cn`) — share links otherwise unfurl to someone else's site.
+- `functions/_middleware.js` is upstream's domain-bridge: it 301s exactly the hosts in `REDIRECT_HOSTS` (upstream's old domains) to `open-mercy.com`. It never fires for this fork's hosts (exact-match only), so leave it alone.
+- `supabase/migrations/*` target the RETIRED Supabase-broadcast flow (`games`/`game_players` tables, `commit_move` RPC) — do NOT run them; the authoritative game server replaced that flow.
