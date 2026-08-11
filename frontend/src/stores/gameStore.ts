@@ -883,6 +883,9 @@ export const useGameStore = defineStore('game', () => {
     async function logGameResults() {
         const { data: { user } } = await supabase.auth.getUser()
         if (!user) return
+        // 村规：匿名用户（未 CLAIM ACCOUNT）可以玩，但成绩不持久化——
+        // 榜单/日挑战/成就只属于转正用户。
+        if (user.is_anonymous) return
 
         const humanPlayer = players.value.find(p => !p.isBot)
         if (!humanPlayer) return

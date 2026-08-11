@@ -428,6 +428,60 @@ export function autoResolveAbsentTurn(game: GameRecord, userId: string): GameEve
     return out
 }
 
+/** One game_results row per player, in engine seat order. */
+export function buildResultRows(
+    game: GameRecord,
+    gameId: string,
+    duration: number,
+    /** 村规：匿名玩家可以玩，但成绩不持久化。 */
+    anonymousIds?: Set<string>,
+): {
+    game_id: string
+    user_id: string
+    opponent_count: number
+    result: string
+    cards_remaining: number
+    peak_cards: number
+    draw_cards_played: number
+    wild_cards_played: number
+    cards_played_total: number
+    skips_dealt: number
+    swaps_made: number
+    draws_taken: number
+    biggest_stack_survived: number
+    uno_calls: number
+    uno_penalties: number
+    game_duration_secs: number
+    is_bot_game: boolean
+}[] {
+    const s = game.engine
+    return s.players
+        .filter(p => !anonymousIds?.has(p.id))
+        .map(p => {
+            const st = statsFor(game, p.id)
+            const result = s.winnerId === p.id ? 'won' : p.isEliminated ? 'eliminated' : 'lost'
+            return {
+                game_id: gameId,
+                user_id: p.id,
+                opponent_count: s.players.length - 1,
+                result,
+                cards_remaining: p.hand.length,
+                peak_cards: st.peakCards,
+                draw_cards_played: st.drawCardsPlayed,
+                wild_cards_played: st.wildCardsPlayed,
+                cards_played_total: st.cardsPlayedTotal,
+                skips_dealt: st.skipsDealt,
+                swaps_made: st.swapsMade,
+                draws_taken: st.drawsTaken,
+                biggest_stack_survived: st.biggestStackSurvived,
+                uno_calls: st.unoCalls,
+                uno_penalties: st.unoPenalties,
+                game_duration_secs: duration,
+                is_bot_game: false,
+            }
+        })
+}
+
 /**
  * Persist one game_results row per player, server-to-server. Requires the
  * service-role key (wrangler secret SUPABASE_SERVICE_KEY); without it this is
@@ -437,6 +491,7 @@ export async function persistResults(
     game: GameRecord,
     roomCode: string,
     env: { SUPABASE_URL: string; SUPABASE_SERVICE_KEY?: string },
+    anonymousIds?: Set<string>,
 ): Promise<boolean> {
     if (!env.SUPABASE_SERVICE_KEY || game.resultsLogged) return false
     const s = game.engine
@@ -445,29 +500,9 @@ export async function persistResults(
 
     const gameId = `do-${roomCode}-${game.startedAt}`
     const duration = Math.max(0, Math.round((Date.now() - game.startedAt) / 1000))
-    const rows = s.players.map(p => {
-        const st = statsFor(game, p.id)
-        const result = s.winnerId === p.id ? 'won' : p.isEliminated ? 'eliminated' : 'lost'
-        return {
-            game_id: gameId,
-            user_id: p.id,
-            opponent_count: s.players.length - 1,
-            result,
-            cards_remaining: p.hand.length,
-            peak_cards: st.peakCards,
-            draw_cards_played: st.drawCardsPlayed,
-            wild_cards_played: st.wildCardsPlayed,
-            cards_played_total: st.cardsPlayedTotal,
-            skips_dealt: st.skipsDealt,
-            swaps_made: st.swapsMade,
-            draws_taken: st.drawsTaken,
-            biggest_stack_survived: st.biggestStackSurvived,
-            uno_calls: st.unoCalls,
-            uno_penalties: st.unoPenalties,
-            game_duration_secs: duration,
-            is_bot_game: false,
-        }
-    })
+    const rows = buildResultRows(game, gameId, duration, anonymousIds)
+    // 全员匿名（如两个游客对局）：无记录可写，游戏本身不受影响。
+    if (rows.length === 0) return true
 
     const res = await fetch(`${env.SUPABASE_URL}/rest/v1/game_results`, {
         method: 'POST',

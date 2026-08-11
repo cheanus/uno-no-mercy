@@ -241,6 +241,8 @@ interface RosterEntry {
     joinedAt: number
     /** Equipped card-back skin id — cosmetic, client-reported at auth. */
     skin?: string
+    /** Supabase anonymous sign-in — plays but never gets persisted results. */
+    isAnonymous?: boolean
 }
 
 // One DO alarm serves three clocks; the earliest due time is armed.
@@ -370,10 +372,10 @@ export class GameRoomDO {
         if (dirty) await this.putTimers(t)
     }
 
-    private async rosterList(): Promise<{ userId: string; name: string; joinedAt: number }[]> {
+    private async rosterList(): Promise<{ userId: string; name: string; joinedAt: number; isAnonymous?: boolean }[]> {
         const roster = (await this.ctx.storage.get<Record<string, RosterEntry>>('roster')) ?? {}
         return Object.entries(roster)
-            .map(([userId, e]) => ({ userId, name: e.name, joinedAt: e.joinedAt }))
+            .map(([userId, e]) => ({ userId, name: e.name, joinedAt: e.joinedAt, isAnonymous: e.isAnonymous }))
             .sort((a, b) => a.joinedAt - b.joinedAt)
     }
 
@@ -405,7 +407,13 @@ export class GameRoomDO {
             this.send(ws, { t: 'snapshot', seq: this.seq, game: this.viewFor(userId, roster, roomRec) })
         }
         if (this.game && roomRec && events.some(e => e.t === 'GAME_OVER')) {
-            await persistResults(this.game, roomRec.code, this.env)
+            await persistResults(
+                this.game,
+                roomRec.code,
+                this.env,
+                // 村规：匿名玩家可以玩，但成绩不持久化。
+                new Set(roster.filter(e => e.isAnonymous).map(e => e.userId)),
+            )
         }
         await this.saveGame()
         await this.armTurnGrace()
@@ -534,8 +542,9 @@ export class GameRoomDO {
             if (entry) {
                 entry.name = msg.name || entry.name
                 entry.skin = msg.skin || entry.skin
+                entry.isAnonymous = verified.isAnonymous
             } else {
-                roster[verified.userId] = { name: msg.name || 'PLAYER', joinedAt: Date.now(), skin: msg.skin }
+                roster[verified.userId] = { name: msg.name || 'PLAYER', joinedAt: Date.now(), skin: msg.skin, isAnonymous: verified.isAnonymous }
             }
             await this.ctx.storage.put('roster', roster)
             ws.serializeAttachment({ userId: verified.userId })

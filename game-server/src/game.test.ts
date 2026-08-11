@@ -3,7 +3,7 @@ import * as engine from '../../shared/engine'
 import type { Card, EngineState } from '../../shared/engine'
 import type { GameEvent } from './protocol'
 import type { GameRecord, SeatedPlayer } from './game'
-import { applyIntent, autoResolveAbsentTurn, startGame, updateStats, viewEventFor } from './game'
+import { applyIntent, autoResolveAbsentTurn, buildResultRows, startGame, updateStats, viewEventFor } from './game'
 
 function card(id: string, color: Card['color'], type: Card['type'], value?: number): Card {
     return { id, color, type, value }
@@ -475,5 +475,42 @@ describe('autoResolveAbsentTurn', () => {
         expect(game.engine.players[2]!.hand).toBe(p2Hand)
         // Turn proceeds to the next player.
         expect(game.engine.turnState).toBe('WAITING_FOR_ACTION')
+    })
+})
+
+describe('buildResultRows — anonymous players are never persisted', () => {
+    function finishedGame(ids: string[]): GameRecord {
+        const game = makeGame(ids.map(id => seat(id)))
+        const s = game.engine
+        s.gameState = 'GAME_OVER'
+        s.winnerId = ids[0]!
+        s.players.forEach(p => {
+            p.hand = p.id === ids[0] ? [] : [card('x', 'blue', 'number', 3)]
+        })
+        return game
+    }
+
+    it('drops the rows of anonymous players, keeps everyone else', () => {
+        const game = finishedGame(['p-0', 'p-1', 'p-2'])
+        const rows = buildResultRows(game, 'do-ROOM-1', 90, new Set(['p-1']))
+
+        expect(rows.map(r => r.user_id)).toEqual(['p-0', 'p-2'])
+        expect(rows[0]!.result).toBe('won')
+        expect(rows[1]!.result).toBe('lost')
+        expect(rows[0]!.opponent_count).toBe(2)
+    })
+
+    it('an all-anonymous game writes nothing at all', () => {
+        const game = finishedGame(['p-0', 'p-1'])
+        const rows = buildResultRows(game, 'do-ROOM-1', 90, new Set(['p-0', 'p-1']))
+
+        expect(rows).toEqual([])
+    })
+
+    it('no anonymity set behaves exactly as before', () => {
+        const game = finishedGame(['p-0', 'p-1', 'p-2'])
+        const rows = buildResultRows(game, 'do-ROOM-1', 90)
+
+        expect(rows.map(r => r.user_id)).toEqual(['p-0', 'p-1', 'p-2'])
     })
 })
