@@ -118,6 +118,7 @@ export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: 
         skipStack: 0,
         swapInitiatorId: null,
         hasCalledUno: {},
+        stackingMode: 'official',
     }
 
     // Server-side deal: hands never leave this object except to their owner.
@@ -192,7 +193,7 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             return {
                 ok: true,
                 events: [
-                    { t: 'CARD_PLAYED', by: userId, card, chosenColor: action.chosenColor, discardAllDump: dump },
+                    { t: 'CARD_PLAYED', by: userId, card, chosenColor: action.chosenColor },
                     ...translateEngineEvents(res.events),
                 ],
             }
@@ -513,6 +514,7 @@ function translateEngineEvents(ev: EngineEvent[]): GameEvent[] {
             case 'GAME_OVER': out.push({ t: 'GAME_OVER', winnerId: e.winnerId }); break
             case 'UNO_PENALTY': out.push({ t: 'UNO_PENALTY', playerId: e.playerId }); break
             case 'AT_ONE_UNCALLED': out.push({ t: 'AT_ONE', playerId: e.playerId }); break
+            case 'AT_ONE_UNCALLED_RECEIVED': out.push({ t: 'AT_ONE_RECEIVED', playerId: e.playerId }); break
             case 'TURN_ADVANCED':
             case 'PLAY_AGAIN':
                 // Snapshots carry turn/picker state.

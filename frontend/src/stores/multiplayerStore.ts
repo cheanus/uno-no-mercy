@@ -16,6 +16,23 @@ import type { ClientMsg, IntentAction, PersonalView, PresencePlayer, ServerMsg }
 const GAME_SERVER = (import.meta.env.VITE_GAME_SERVER_URL as string | undefined) || 'https://uno-game-server.shekhaliul44.workers.dev'
 const STORED_ROOM_KEY = 'uno_mp_room'
 
+// Receiver-UNO grace timers: a 7-swap / 0-rotate hands a player to 1 card, and
+// only THEY may call UNO during the grace window. The timer flips the target
+// catchable; keys are dynamic player ids inserted/removed at runtime.
+const unoGraceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function clearUnoGrace(playerId: string) {
+    const tm = unoGraceTimers.get(playerId)
+    if (tm) {
+        clearTimeout(tm)
+        unoGraceTimers.delete(playerId)
+    }
+}
+
+function clearAllUnoGrace() {
+    for (const id of [...unoGraceTimers.keys()]) clearUnoGrace(id)
+}
+
 export const useMultiplayerStore = defineStore('multiplayer', () => {
     const authStore = useAuthStore()
 
@@ -47,7 +64,16 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     const suppressDiscardSlam = ref(false)
     const opponentLeft = ref(false)
     // Catch windows are a phase-5 server feature; until then nobody is catchable.
-    const catchableUserId = ref<string | null>(null)
+    // One entry per obligated player; `ready` flips true once a receiver's
+    // grace period elapses (only the obligated player may call before that).
+    const catchableTargets = ref<{ id: string; ready: boolean }[]>([])
+    // First target id regardless of grace state — legacy consumers (MCP) treat
+    // it as "an exposed player exists right now".
+    const catchableUserId = computed(() => catchableTargets.value[0]?.id ?? null)
+    // Receiver-UNO call-to-action: a 7-swap / 0-rotate just handed ME the last
+    // card. The ticker feed can be preempted by the turn banner, so the view
+    // renders a dedicated chip off this flag.
+    const receiverUnoPrompt = ref(false)
     // --- Spectating: you're out, the round plays on ---
     // Knock-out order this game, client-observed from ELIMINATED events.
     const eliminationOrder = ref<string[]>([])
@@ -256,7 +282,9 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                             skipsDealt: 0, swapsMade: 0, drawsTaken: 0, biggestStackSurvived: 0,
                             unoCalls: 0, unoPenalties: 0,
                         }
-                        catchableUserId.value = null
+                        catchableTargets.value = []
+                        clearAllUnoGrace()
+                        receiverUnoPrompt.value = false
                         // Rematch re-seats spectating ex-players automatically.
                         if (spectatedThisGame) track('mp_spectate_rematch_joined')
                         eliminationOrder.value = []
@@ -267,6 +295,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         break
 
                     case 'GAME_OVER':
+                        receiverUnoPrompt.value = false
                         track('mp_game_finished', {
                             players: view.value?.players.length,
                             result: ev.winnerId === myUserId.value ? 'won' : 'lost',
@@ -324,7 +353,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                     case 'ELIMINATED':
                         if (!eliminationOrder.value.includes(ev.playerId)) eliminationOrder.value.push(ev.playerId)
                         shout(`${playerName(ev.playerId)} is ELIMINATED`)
-                        if (catchableUserId.value === ev.playerId) catchableUserId.value = null
+                        catchableTargets.value = catchableTargets.value.filter(x => x.id !== ev.playerId)
+                        clearUnoGrace(ev.playerId)
                         if (ev.playerId === myUserId.value && !selfEliminated.value) {
                             selfEliminated.value = { n: ++koN }
                             spectateStartedAt = Date.now()
@@ -334,15 +364,38 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         }
                         break
                     case 'UNO_CALLED':
-                        if (ev.playerId === myUserId.value) mpStats.value.unoCalls++
+                        if (ev.playerId === myUserId.value) {
+                            mpStats.value.unoCalls++
+                            receiverUnoPrompt.value = false
+                        }
                         shout(`${playerName(ev.playerId)} called UNO`)
-                        if (catchableUserId.value === ev.playerId) catchableUserId.value = null
+                        catchableTargets.value = catchableTargets.value.filter(x => x.id !== ev.playerId)
+                        clearUnoGrace(ev.playerId)
                         break
-                    case 'UNO_WINDOW_OPEN':
-                        catchableUserId.value = ev.playerId
+                    case 'UNO_WINDOW_OPEN': {
+                        if (!catchableTargets.value.some(x => x.id === ev.playerId)) {
+                            catchableTargets.value.push({ id: ev.playerId, ready: !ev.graceMs })
+                        }
+                        if (ev.graceMs) {
+                            // Receiver grace: only the obligated player may call
+                            // UNO during this window; the timer opens the catch.
+                            clearUnoGrace(ev.playerId)
+                            unoGraceTimers.set(ev.playerId, setTimeout(() => {
+                                unoGraceTimers.delete(ev.playerId)
+                                const t = catchableTargets.value.find(x => x.id === ev.playerId)
+                                if (t) t.ready = true
+                            }, ev.graceMs))
+                            if (ev.playerId === myUserId.value) {
+                                shout('你收到最后一张牌了——快喊 UNO！')
+                                receiverUnoPrompt.value = true
+                            }
+                        }
                         break
+                    }
                     case 'UNO_WINDOW_CLOSED':
-                        if (catchableUserId.value === ev.playerId) catchableUserId.value = null
+                        catchableTargets.value = catchableTargets.value.filter(x => x.id !== ev.playerId)
+                        clearUnoGrace(ev.playerId)
+                        if (ev.playerId === myUserId.value) receiverUnoPrompt.value = false
                         break
                     case 'UNO_PENALTY':
                         if (ev.playerId === myUserId.value) mpStats.value.unoPenalties++
@@ -772,7 +825,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     }
 
     async function catchPlayer(userId: string) {
-        if (catchableUserId.value !== userId) return
+        const t = catchableTargets.value.find(x => x.id === userId)
+        if (!t || !t.ready) return
         sendIntent({ kind: 'CATCH_UNO', targetUserId: userId })
     }
 
@@ -805,6 +859,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         lastAction,
         lastRemotePlay,
         catchableUserId,
+        catchableTargets,
+        receiverUnoPrompt,
         catchPlayer,
         mpStats,
         createGame,

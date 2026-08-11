@@ -214,6 +214,30 @@
 .catch-pop-enter-active, .catch-pop-leave-active { transition: opacity 0.18s, transform 0.18s; }
 .catch-pop-enter-from, .catch-pop-leave-to { opacity: 0; transform: translateY(8px); }
 
+/* Up to two simultaneous catch windows (initiator forgot + receiver grace
+   elapsed) stack vertically in the dock's center slot. */
+.catch-stack {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* Receiver-UNO call-to-action: a 7-swap / 0-rotate handed you the last card.
+   Calm cyan — a prompt, not a threat — pulsing next to the UNO button. */
+.receiver-uno-chip {
+  padding: 0.5rem 1.1rem;
+  background: rgba(0, 255, 102, 0.12);
+  border: 1px solid rgba(0, 255, 102, 0.6);
+  color: #eafff3;
+  border-radius: 999px;
+  font-family: var(--font-display, 'Black Ops One'), sans-serif;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  animation: catch-pulse 0.7s ease-in-out infinite;
+}
+
 /* Decide on a just-drawn playable card: PLAY IT or PASS. Calmer than the
    alert-styled catch button — two equal siblings under the dock. */
 .drawn-choice {

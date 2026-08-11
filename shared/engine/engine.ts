@@ -421,7 +421,7 @@ export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[], d
     // Handle special number cards (0 and 7)
     if (card.type === 'number') {
         if (card.value === 0) {
-            rotateActiveHands(s)
+            rotateActiveHands(s, ev)
             return
         }
         if (card.value === 7) {
@@ -507,17 +507,50 @@ function handleDiscardAll(s: EngineState, card: Card, dumpIds?: string[]): void 
     if (played) s.discardPile.push(played)
 }
 
-export function rotateActiveHands(s: EngineState): void {
+/**
+ * After a hand move (swap/rotate), enforce the receiver-UNO house rule.
+ * Only players who ARRIVED at 1 card via the move get a fresh obligation
+ * (forced flag false so a pre-move CALL_UNO cannot cover it); players who
+ * left the 1-card state get their stale flag cleared; players who were
+ * already at 1 stay untouched (their own window from the play owns them —
+ * official rules settle it when the next player starts their turn).
+ */
+function notifyUnoAfterHandMove(
+    s: EngineState,
+    before: Map<string, number>,
+    ev: EngineEvent[]
+): void {
+    for (const p of s.players) {
+        if (p.isEliminated) continue
+        const n = p.hand.length
+        if (n === 1 && before.get(p.id) !== 1) {
+            // Arrived at 1 via the move: fresh obligation — force the flag
+            // false so a pre-swap CALL_UNO cannot cover it (official: the
+            // swap hand-off starts a new at-1 state that must be declared).
+            s.hasCalledUno[p.id] = false
+            ev.push({ t: 'AT_ONE_UNCALLED_RECEIVED', playerId: p.id })
+        } else if (n !== 1) {
+            // Left the 1-card state: a stale true must not suppress a later call.
+            s.hasCalledUno[p.id] = false
+        }
+        // n === 1 && before === 1 → 已在 1 张者不重新义务化（官规：A 的忘喊
+        // 由服务端窗口在下家行动时了结，不因换牌重开）；flag 原样保留。
+    }
+}
+
+export function rotateActiveHands(s: EngineState, ev: EngineEvent[]): void {
     // Rotate only among players still in the game. Including eliminated seats
     // (whose hands were dumped to empty) would rotate an active hand into a
     // dead seat and strand an active player on 0 cards.
     const active = s.players.filter(p => !p.isEliminated)
     if (active.length < 2) return
+    const before = new Map<string, number>(active.map(p => [p.id, p.hand.length]))
     const hands = active.map(p => [...p.hand])
     const rotated = rotateHands(hands, s.direction)
     active.forEach((p, i) => {
         p.hand = rotated[i] || []
     })
+    notifyUnoAfterHandMove(s, before, ev)
 }
 
 export function swapHands(s: EngineState, targetPlayerId: string, ev: EngineEvent[]): boolean {
@@ -528,10 +561,14 @@ export function swapHands(s: EngineState, targetPlayerId: string, ev: EngineEven
     // Never swap with an eliminated seat — it holds an empty hand, so the swap
     // would hand the initiator a 0-card "win" and revive the dead seat.
     if (initiator && target && !target.isEliminated) {
+        const before = new Map<string, number>(
+            s.players.filter(p => !p.isEliminated).map(p => [p.id, p.hand.length])
+        )
         const temp = [...initiator.hand]
         initiator.hand = [...target.hand]
         target.hand = temp
         swapped = true
+        notifyUnoAfterHandMove(s, before, ev)
     }
     s.turnState = 'WAITING_FOR_ACTION'
     advanceTurn(s, ev)
@@ -649,7 +686,7 @@ export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = M
         s.currentColor = firstCard.color
         if (firstCard.value === 0) {
             // Dealer plays a 0: every real player passes their hand down.
-            rotateActiveHands(s)
+            rotateActiveHands(s, ev)
         } else if (firstCard.value === 7) {
             // Dealer plays a 7: they must swap hands with a chosen player.
             // Turn sits on the dealer until the swap resolves (then advances

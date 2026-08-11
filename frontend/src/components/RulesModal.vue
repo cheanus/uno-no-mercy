@@ -18,6 +18,7 @@
             <li>Play a card that matches the <strong>color</strong> or the <strong>number/symbol</strong> on the pile.</li>
             <li>Can't play? <strong>Draw</strong> from the deck. If the drawn card is playable it plays automatically.</li>
             <li>Down to one card? <strong>Call UNO!</strong> — forget and you're penalized.</li>
+            <li>Handed your last card by a <strong>7 swap</strong> / <strong>0 rotate</strong>? You must <strong>call UNO too</strong> — forget and you can be caught for 2.</li>
           </ul>
         </section>
 

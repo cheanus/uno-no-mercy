@@ -163,6 +163,18 @@ export const useGameStore = defineStore('game', () => {
 
     // Map engine events onto host concerns: sounds, stats, the action guard,
     // and UNO policy (bot auto-call odds / catch windows are host decisions).
+    // One handler for both obligation types: playing to 1 card, or being
+    // handed the last one by a 7-swap / 0-rotate (receiver house rule).
+    function handleAtOne(playerId: string) {
+        const p = players.value.find(x => x.id === playerId)
+        if (!p) return
+        if (p.isBot && hostRng() > 0.3) {
+            callUno(p.id)
+        } else {
+            openCatchWindow(p)
+        }
+    }
+
     function applyEvents(events: EngineEvent[]) {
         for (const e of events) {
             switch (e.t) {
@@ -194,16 +206,12 @@ export const useGameStore = defineStore('game', () => {
                     if (s) s.unoPenalties++
                     break
                 }
-                case 'AT_ONE_UNCALLED': {
-                    const p = players.value.find(x => x.id === e.playerId)
-                    if (!p) break
-                    if (p.isBot && hostRng() > 0.3) {
-                        callUno(p.id)
-                    } else {
-                        openCatchWindow(p)
-                    }
+                case 'AT_ONE_UNCALLED':
+                case 'AT_ONE_UNCALLED_RECEIVED':
+                    // Same obligation whether you played to 1 card or a 7-swap /
+                    // 0-rotate handed you the last one (receiver house rule).
+                    handleAtOne(e.playerId)
                     break
-                }
                 case 'ELIMINATED':
                 case 'GAME_OVER':
                     // State carries these; the gameState watcher handles logging.
@@ -460,7 +468,9 @@ export const useGameStore = defineStore('game', () => {
     }
 
     function rotateHands() {
-        engine.rotateActiveHands(engineState)
+        const ev: EngineEvent[] = []
+        engine.rotateActiveHands(engineState, ev)
+        applyEvents(ev)
     }
 
     function drawCardsForCurrentPlayer() {

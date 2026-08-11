@@ -11,8 +11,10 @@ import {
     playCard,
     playCards,
     resolveDealerWildColor,
+    rotateActiveHands,
     rouletteDrawStep,
     setRouletteColor,
+    swapHands,
 } from '../engine'
 
 function card(id: string, color: Card['color'], type: Card['type'], value?: number): Card {
@@ -1068,5 +1070,156 @@ describe('acceptSkipStack', () => {
 
         expect(acceptSkipStack(s, [])).toBe(false)
         expect(s.skipStack).toBe(0)
+    })
+})
+
+describe('receiver UNO after hand moves (7-swap / 0-rotate house rule)', () => {
+    function findReceived(ev: EngineEvent[]): string[] {
+        return ev.filter(e => e.t === 'AT_ONE_UNCALLED_RECEIVED').map(e => e.playerId)
+    }
+
+    it('rotate: arriving at 1 card via the rotation emits the obligation and clears flags', () => {
+        // direction 1: player i receives hand of player i-1 → p1 ends with p0's 1 card.
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5)]),
+                player('p1', 'B', [card('c2', 'red', 'number', 3), card('c3', 'blue', 'number', 4), card('c4', 'green', 'number', 2)]),
+            ],
+            hasCalledUno: { p0: true, p1: true },
+        })
+        const ev: EngineEvent[] = []
+        rotateActiveHands(s, ev)
+
+        expect(s.players[1]?.hand.length).toBe(1)
+        expect(findReceived(ev)).toEqual(['p1'])
+        expect(s.hasCalledUno['p1']).toBe(false)
+        // Left the 1-card state: stale flag cleared.
+        expect(s.players[0]?.hand.length).toBe(3)
+        expect(s.hasCalledUno['p0']).toBe(false)
+    })
+
+    it('swap: initiator 1-card (called) + target 3 cards (never called) → target gets the obligation', () => {
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5)]),
+                player('p1', 'B', [card('c2', 'red', 'number', 3), card('c3', 'blue', 'number', 4), card('c4', 'green', 'number', 2)]),
+            ],
+            turnState: 'CHOOSING_PLAYER_TO_SWAP',
+            swapInitiatorId: 'p0',
+            hasCalledUno: { p0: true },
+        })
+        const ev: EngineEvent[] = []
+        expect(swapHands(s, 'p1', ev)).toBe(true)
+
+        expect(s.players[1]?.hand.length).toBe(1)
+        expect(findReceived(ev)).toEqual(['p1'])
+        expect(s.hasCalledUno['p1']).toBe(false)
+        expect(s.players[0]?.hand.length).toBe(3)
+        expect(s.hasCalledUno['p0']).toBe(false)
+    })
+
+    it('swap: target at 3 cards with a stale call → landing on 1 forces flag false + RECEIVED (pre-call loophole fixed)', () => {
+        // The target pre-called UNO while at 3 cards (impossible physically,
+        // but a hostile client can): arriving at 1 via the swap must NOT be
+        // covered by that stale call.
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5)]),
+                player('p1', 'B', [card('c2', 'red', 'number', 3), card('c3', 'blue', 'number', 4), card('c4', 'green', 'number', 2)]),
+            ],
+            turnState: 'CHOOSING_PLAYER_TO_SWAP',
+            swapInitiatorId: 'p0',
+            hasCalledUno: { p0: true, p1: true },
+        })
+        const ev: EngineEvent[] = []
+        expect(swapHands(s, 'p1', ev)).toBe(true)
+
+        expect(s.players[1]?.hand.length).toBe(1)
+        expect(findReceived(ev)).toEqual(['p1'])
+        expect(s.hasCalledUno['p1']).toBe(false)
+        expect(s.players[0]?.hand.length).toBe(3)
+        expect(s.hasCalledUno['p0']).toBe(false)
+    })
+
+    it('swap: the INITIATOR can be the receiver — handed 1 card by a 1-card target', () => {
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5), card('c5', 'yellow', 'number', 7)]),
+                player('p1', 'B', [card('c2', 'red', 'number', 3)]),
+            ],
+            turnState: 'CHOOSING_PLAYER_TO_SWAP',
+            swapInitiatorId: 'p0',
+            hasCalledUno: { p0: true, p1: true },
+        })
+        const ev: EngineEvent[] = []
+        expect(swapHands(s, 'p1', ev)).toBe(true)
+
+        // p0 arrived at 1 via the swap (was 2) — fresh obligation, stale call
+        // does not cover it; p1 left the 1-card state (now 2) — flag cleared.
+        expect(s.players[0]?.hand.length).toBe(1)
+        expect(findReceived(ev)).toEqual(['p0'])
+        expect(s.hasCalledUno['p0']).toBe(false)
+        expect(s.players[1]?.hand.length).toBe(2)
+        expect(s.hasCalledUno['p1']).toBe(false)
+    })
+
+    it('swap: both already at 1 and called → no re-obligation, flags preserved', () => {
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5)]),
+                player('p1', 'B', [card('c2', 'blue', 'number', 3)]),
+            ],
+            turnState: 'CHOOSING_PLAYER_TO_SWAP',
+            swapInitiatorId: 'p0',
+            hasCalledUno: { p0: true, p1: true },
+        })
+        const ev: EngineEvent[] = []
+        expect(swapHands(s, 'p1', ev)).toBe(true)
+
+        expect(s.players[0]?.hand.length).toBe(1)
+        expect(s.players[1]?.hand.length).toBe(1)
+        expect(findReceived(ev)).toEqual([])
+        expect(s.hasCalledUno['p0']).toBe(true)
+        expect(s.hasCalledUno['p1']).toBe(true)
+    })
+
+    it('rotate: both at 2 with stale flags → no obligation, flags cleared (no dirty flag)', () => {
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5), card('c5', 'yellow', 'number', 7)]),
+                player('p1', 'B', [card('c2', 'blue', 'number', 3), card('c6', 'green', 'number', 4)]),
+            ],
+            hasCalledUno: { p0: true, p1: true },
+        })
+        const ev: EngineEvent[] = []
+        rotateActiveHands(s, ev)
+
+        expect(s.players[0]?.hand.length).toBe(2)
+        expect(s.players[1]?.hand.length).toBe(2)
+        expect(findReceived(ev)).toEqual([])
+        expect(s.hasCalledUno['p0']).toBe(false)
+        expect(s.hasCalledUno['p1']).toBe(false)
+    })
+
+    it('official rule: a 1-card player who forgot is NOT re-obligated by a swap they receive from', () => {
+        const s = makeState({
+            players: [
+                player('p0', 'A', [card('c1', 'red', 'number', 5)]),
+                player('p1', 'B', [card('c2', 'blue', 'number', 3)]),
+            ],
+            turnState: 'CHOOSING_PLAYER_TO_SWAP',
+            swapInitiatorId: 'p0',
+            // p0 forgot (false), p1 called (true).
+            hasCalledUno: { p0: false, p1: true },
+        })
+        const ev: EngineEvent[] = []
+        expect(swapHands(s, 'p1', ev)).toBe(true)
+
+        // Both stay at 1: no fresh obligation; p0's forgotten call stays with
+        // the server-side window from their play (closed when the next player
+        // starts their turn), p1's call stays covering.
+        expect(findReceived(ev)).toEqual([])
+        expect(s.hasCalledUno['p0']).toBe(false)
+        expect(s.hasCalledUno['p1']).toBe(true)
     })
 })

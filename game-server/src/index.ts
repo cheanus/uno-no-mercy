@@ -6,6 +6,17 @@ import { applyIntent, applyUnoCatch, autoResolveAbsentTurn, forceEliminate, pers
 import { addParticipant, createMeeting, deactivateMeeting, voiceConfigured, type VoiceEnv } from './voice'
 import { gcWindowMs } from './roomGc'
 import { canSeat } from './seats'
+import {
+    armWindow,
+    clearWindows,
+    closeOthers,
+    CATCH_WINDOW_MS,
+    expired,
+    isCatchable,
+    removeWindow,
+    UNO_RECEIVER_GRACE_MS,
+    type CatchWindows,
+} from './catchWindows'
 
 interface Env extends AuthEnv, VoiceEnv {
     ROOM: DurableObjectNamespace
@@ -33,11 +44,19 @@ const CANDIDATES = 3
 // the room resolves the turn for them (the server-side watchdog).
 const TURN_GRACE_MS = 20 * 1000
 
-// How long a player who hit 1 card without calling UNO stays catchable.
-const CATCH_WINDOW_MS = 8 * 1000
-
 // Unambiguous alphabet (no 0/O, 1/I/L) for share codes.
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+
+// Intents that mean the actor starts/exercises their turn. Official rule: the
+// next player starting their turn closes everyone else's UNO catch windows.
+const TURN_ACTIONS: Record<string, true> = {
+    PLAY_CARD: true,
+    MULTI_PLAY_CARD: true,
+    DRAW: true,
+    ACCEPT_SKIP_STACK: true,
+    PASS_TURN: true,
+    SET_ROULETTE_COLOR: true,
+}
 
 function generateRoomCode(): string {
     const bytes = new Uint8Array(6)
@@ -214,8 +233,9 @@ interface RoomTimers {
     gcAt: number
     graceAt?: number
     graceSeat?: string
-    catchAt?: number
-    catchFor?: string
+    /** Per-player UNO catch windows (independent, so a missed call by A and a
+     *  receiver obligation on B coexist). */
+    catchWindows?: CatchWindows
 }
 
 type SocketTag = { echo: true } | { userId: string } | null
@@ -257,8 +277,10 @@ export class GameRoomDO {
     }
 
     private async putTimers(t: RoomTimers): Promise<void> {
+        t.catchWindows ??= {}
         await this.ctx.storage.put('timers', t)
-        const due = [t.gcAt, t.graceAt, t.catchAt].filter((x): x is number => !!x)
+        const due = [t.gcAt, t.graceAt, ...Object.values(t.catchWindows).map(x => x.expiresAt)]
+            .filter((x): x is number => !!x)
         if (due.length) await this.ctx.storage.setAlarm(Math.min(...due))
     }
 
@@ -304,20 +326,30 @@ export class GameRoomDO {
     private async processCatchWindows(events: GameEvent[]): Promise<void> {
         const t = await this.getTimers()
         let dirty = false
+        t.catchWindows ??= {}
         for (const ev of [...events]) {
             if (ev.t === 'AT_ONE') {
-                t.catchAt = Date.now() + CATCH_WINDOW_MS
-                t.catchFor = ev.playerId
+                armWindow(t.catchWindows, ev.playerId, Date.now())
                 dirty = true
                 events.push({ t: 'UNO_WINDOW_OPEN', playerId: ev.playerId })
-            }
-            const closes = (ev.t === 'UNO_CALLED' || ev.t === 'ELIMINATED') && ev.playerId === t.catchFor
-            if ((closes || ev.t === 'GAME_OVER') && t.catchFor) {
-                const who = t.catchFor
-                delete t.catchAt
-                delete t.catchFor
+            } else if (ev.t === 'AT_ONE_RECEIVED') {
+                // Receiver obligation: a grace period during which only the
+                // obligated player may call — challenges are rejected until
+                // it elapses (no race against the informed initiator).
+                armWindow(t.catchWindows, ev.playerId, Date.now(), UNO_RECEIVER_GRACE_MS)
                 dirty = true
-                events.push({ t: 'UNO_WINDOW_CLOSED', playerId: who })
+                events.push({ t: 'UNO_WINDOW_OPEN', playerId: ev.playerId, graceMs: UNO_RECEIVER_GRACE_MS })
+            }
+            if ((ev.t === 'UNO_CALLED' || ev.t === 'ELIMINATED')
+                && removeWindow(t.catchWindows, ev.playerId)) {
+                dirty = true
+                events.push({ t: 'UNO_WINDOW_CLOSED', playerId: ev.playerId })
+            }
+            if (ev.t === 'GAME_OVER') {
+                for (const who of clearWindows(t.catchWindows)) {
+                    dirty = true
+                    events.push({ t: 'UNO_WINDOW_CLOSED', playerId: who })
+                }
             }
         }
         if (dirty) await this.putTimers(t)
@@ -630,15 +662,15 @@ export class GameRoomDO {
                 if (msg.action.kind === 'CATCH_UNO') {
                     const target = msg.action.targetUserId
                     const t = await this.getTimers()
+                    t.catchWindows ??= {}
                     const targetPlayer = game.engine.players.find(p => p.id === target)
-                    const windowOpen = t.catchFor === target && (t.catchAt ?? 0) > Date.now()
+                    const windowOpen = isCatchable(t.catchWindows, target, Date.now())
                     if (!windowOpen || target === tag.userId || !targetPlayer || targetPlayer.isEliminated
                         || targetPlayer.hand.length !== 1 || game.engine.hasCalledUno[target]) {
                         this.send(ws, { t: 'error', code: 'invalid-intent', intentId: msg.id })
                         return
                     }
-                    delete t.catchAt
-                    delete t.catchFor
+                    removeWindow(t.catchWindows, target)
                     await this.putTimers(t)
                     const events = applyUnoCatch(game, target)
                     events.push({ t: 'UNO_WINDOW_CLOSED', playerId: target })
@@ -651,6 +683,24 @@ export class GameRoomDO {
                     this.send(ws, { t: 'error', code: 'invalid-intent', intentId: msg.id })
                     return
                 }
+
+                // Official rule: the catch window closes once the NEXT player
+                // starts their turn. A turn action here is the actor beginning
+                // their own turn (or Skip Everyone's play-again), so everyone
+                // else's obligation windows close now — except the actor's own
+                // (their window dies to the 8s backstop or their own play).
+                // SWAP_HANDS/CALL_UNO/CATCH_UNO/CHOOSE_DEALER_WILD_COLOR are
+                // excluded: they are settlement steps, not a new turn start.
+                if (TURN_ACTIONS[msg.action.kind]) {
+                    const t = await this.getTimers()
+                    t.catchWindows ??= {}
+                    const closed = closeOthers(t.catchWindows, tag.userId)
+                    if (closed.length) {
+                        res.events.push(...closed.map((pid): GameEvent => ({ t: 'UNO_WINDOW_CLOSED', playerId: pid })))
+                        await this.putTimers(t)
+                    }
+                }
+
                 await this.broadcastGame(res.events, msg.id)
                 return
             }
@@ -678,9 +728,9 @@ export class GameRoomDO {
         const now = Date.now()
         const t = await this.getTimers()
 
-        const catchDue = !!t.catchAt && t.catchAt <= now
-        const catchWho = t.catchFor
-        if (catchDue) { delete t.catchAt; delete t.catchFor }
+        const catchWindows = t.catchWindows ?? {}
+        const expiredCatch = expired(catchWindows, now)
+        for (const who of expiredCatch) delete catchWindows[who]
 
         const graceDue = !!t.graceAt && t.graceAt <= now
         const graceSeat = t.graceSeat
@@ -690,10 +740,10 @@ export class GameRoomDO {
         if (gcDue) t.gcAt = now + gcWindowMs(await this.isRoomPublic())
         await this.putTimers(t)
 
-        if (catchDue && catchWho) {
+        if (expiredCatch.length) {
             await this.loadGame()
             if (this.game && this.roomStatus() === 'playing') {
-                await this.broadcastGame([{ t: 'UNO_WINDOW_CLOSED', playerId: catchWho }])
+                await this.broadcastGame(expiredCatch.map((who): GameEvent => ({ t: 'UNO_WINDOW_CLOSED', playerId: who })))
             }
         }
 
@@ -705,6 +755,13 @@ export class GameRoomDO {
                 && s.players[s.currentPlayerIndex]?.id === graceSeat
                 && !connected.has(graceSeat)) {
                 const events = autoResolveAbsentTurn(this.game, graceSeat)
+                // The auto-resolution IS the next player starting their turn:
+                // official rule closes every catch window now.
+                const closed = clearWindows(t.catchWindows ?? {})
+                if (closed.length) {
+                    events.push(...closed.map((who): GameEvent => ({ t: 'UNO_WINDOW_CLOSED', playerId: who })))
+                    await this.putTimers(t)
+                }
                 await this.broadcastGame(events)
             }
         }

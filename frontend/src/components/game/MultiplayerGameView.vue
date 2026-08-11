@@ -109,15 +109,27 @@
       :show-uno-button="showUnoButton"
       @call-uno="handleCallUno"
     >
-      <!-- Catch an opponent who forgot to call UNO -->
+      <!-- Receiver-UNO: a 7-swap / 0-rotate just handed you the last card.
+           The ticker feed can be preempted by the turn banner, so this gets
+           its own chip next to the UNO button. -->
       <Transition name="catch-pop">
-        <button
-          v-if="caughtTarget"
-          class="catch-btn"
-          @click="mpStore.catchPlayer(caughtTarget.user_id)"
-        >
-          CAUGHT! {{ caughtTarget.name }} forgot UNO
-        </button>
+        <div v-if="mpStore.receiverUnoPrompt" class="receiver-uno-chip">
+          你收到最后一张牌了——快喊 UNO！
+        </div>
+      </Transition>
+      <!-- Catch an opponent who forgot to call UNO (up to two windows: an
+           initiator who forgot + a receiver whose grace has elapsed). -->
+      <Transition name="catch-pop">
+        <div v-if="caughtTargets.length" class="catch-stack">
+          <button
+            v-for="t in caughtTargets"
+            :key="t.id"
+            class="catch-btn"
+            @click="mpStore.catchPlayer(t.id)"
+          >
+            CAUGHT! {{ t.target.name }} forgot UNO
+          </button>
+        </div>
       </Transition>
       <!-- House rule: a just-drawn playable card — play it (only it) or pass. -->
       <Transition name="catch-pop">
@@ -304,6 +316,7 @@ import PlayerConsoleBar from './PlayerConsoleBar.vue'
 import GameOverModal from './GameOverModal.vue'
 import ConfirmDialog from '../ConfirmDialog.vue'
 import type { Card, CardColor } from '../../types/card'
+import type { GamePlayerRow } from '../../lib/supabase'
 import { canPlayCard, canChainCards } from '../../utils/gameRules'
 import { countByColor } from '../../utils/gameHelpers'
 import { useStackEscalation } from '../../composables/useStackEscalation'
@@ -351,21 +364,23 @@ const pendingMulti = ref<{ cards: Card[]; topCardId: string; useDragon?: boolean
 const drawnWildCard = ref<Card | null>(null)
 
 // Transient "who played what" feed, driven by the store's broadcast action feed.
-// An opponent caught on 1 card without calling UNO — we can penalize them.
-const caughtTarget = computed(() => {
-  const id = mpStore.catchableUserId
-  if (!id || id === authStore.user?.id) return null
-  const p = mpStore.gamePlayers.find(pl => pl.user_id === id)
-  if (!p || ((p.hand as Card[])?.length || 0) !== 1) return null
-  return p
-})
+// Opponents caught on 1 card without calling UNO — we can penalize them.
+// Up to two windows can coexist (an initiator who forgot + a receiver); each
+// renders its own CAUGHT button once its grace period has elapsed.
+const caughtTargets = computed(() =>
+  mpStore.catchableTargets
+    .filter(t => t.ready && t.id !== authStore.user?.id)
+    .map(t => ({ target: mpStore.gamePlayers.find(p => p.user_id === t.id), id: t.id }))
+    .filter((x): x is { target: GamePlayerRow; id: string } =>
+      !!x.target && ((x.target.hand as Card[])?.length || 0) === 1)
+)
 
 // UNO is callable on our turn at 1-2 cards, and ALSO while we're exposed in a
 // catch window (we played to 1 without calling — the turn has moved on, but
 // calling still saves us before an opponent's catch lands).
 const showUnoButton = computed(() => {
   if (myPlayer.value?.has_called_uno) return false
-  if (mpStore.catchableUserId && mpStore.catchableUserId === myPlayer.value?.user_id) return true
+  if (mpStore.catchableTargets.some(t => t.id === myPlayer.value?.user_id)) return true
   return (myHand.value.length === 2 || myHand.value.length === 1) && isMyTurn.value
 })
 

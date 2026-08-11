@@ -249,6 +249,81 @@ describe('UNO catch windows', () => {
         await mp.catchPlayer('opp')
         expect(ws.sent.length).toBe(sentBefore)
     })
+
+    it('receiver grace: the window opens immediately but catches stay locked until it elapses', async () => {
+        vi.useFakeTimers()
+        try {
+            const mp = useMultiplayerStore()
+            const ws = await joinRoom(mp)
+            ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+            ws.receive({ t: 'event', seq: 3, ev: { t: 'UNO_WINDOW_OPEN', playerId: 'opp', graceMs: 3000 } })
+            expect(mp.catchableUserId).toBe('opp')
+            expect(mp.catchableTargets).toEqual([{ id: 'opp', ready: false }])
+
+            // Locked during the grace: the catch intent is not sent.
+            const sentBefore = ws.sent.length
+            await mp.catchPlayer('opp')
+            expect(ws.sent.length).toBe(sentBefore)
+
+            vi.advanceTimersByTime(3000)
+            expect(mp.catchableTargets).toEqual([{ id: 'opp', ready: true }])
+
+            await mp.catchPlayer('opp')
+            expect(ws.lastSent()).toMatchObject({ t: 'intent', action: { kind: 'CATCH_UNO', targetUserId: 'opp' } })
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('prompts the obligated player themselves and keeps them as a catchable target', async () => {
+        vi.useFakeTimers()
+        try {
+            const mp = useMultiplayerStore()
+            const ws = await joinRoom(mp)
+            ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+            ws.receive({ t: 'event', seq: 3, ev: { t: 'UNO_WINDOW_OPEN', playerId: 'me', graceMs: 3000 } })
+            expect(mp.lastAction?.text).toBe('你收到最后一张牌了——快喊 UNO！')
+            // The view renders a dedicated chip off this flag (the ticker feed
+            // can be preempted by the turn banner).
+            expect(mp.receiverUnoPrompt).toBe(true)
+            // The UNO button keys off membership in catchableTargets, not readiness.
+            expect(mp.catchableTargets.some(t => t.id === 'me')).toBe(true)
+
+            // Calling clears the prompt.
+            ws.receive({ t: 'event', seq: 4, ev: { t: 'UNO_CALLED', playerId: 'me' } })
+            expect(mp.receiverUnoPrompt).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('two windows coexist — a second OPEN appends instead of replacing the first', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        ws.receive({ t: 'event', seq: 3, ev: { t: 'UNO_WINDOW_OPEN', playerId: 'opp' } })
+        ws.receive({ t: 'event', seq: 4, ev: { t: 'UNO_WINDOW_OPEN', playerId: 'opp2' } })
+        expect(mp.catchableTargets).toEqual([
+            { id: 'opp', ready: true },
+            { id: 'opp2', ready: true },
+        ])
+        expect(mp.catchableUserId).toBe('opp')
+
+        // Duplicate OPEN is deduped.
+        ws.receive({ t: 'event', seq: 5, ev: { t: 'UNO_WINDOW_OPEN', playerId: 'opp' } })
+        expect(mp.catchableTargets.length).toBe(2)
+
+        ws.receive({ t: 'event', seq: 6, ev: { t: 'UNO_WINDOW_CLOSED', playerId: 'opp' } })
+        expect(mp.catchableTargets).toEqual([{ id: 'opp2', ready: true }])
+        expect(mp.catchableUserId).toBe('opp2')
+
+        // A called UNO also removes the window.
+        ws.receive({ t: 'event', seq: 7, ev: { t: 'UNO_CALLED', playerId: 'opp2' } })
+        expect(mp.catchableUserId).toBeNull()
+    })
 })
 
 describe('analytics events', () => {

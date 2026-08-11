@@ -92,5 +92,6 @@ export type EngineEvent =
     | { t: 'GAME_OVER'; winnerId: string }
     | { t: 'UNO_PENALTY'; playerId: string }
     | { t: 'AT_ONE_UNCALLED'; playerId: string }
+    | { t: 'AT_ONE_UNCALLED_RECEIVED'; playerId: string }
     | { t: 'TURN_ADVANCED' }
     | { t: 'PLAY_AGAIN' }
