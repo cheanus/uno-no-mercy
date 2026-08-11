@@ -272,16 +272,15 @@ const pendingMultiPlay = ref<{ cards: CardType[]; topCardId: string; useDragon?:
 const drawnWildCard = ref<CardType | null>(null)
 
 // Predicate handed to HandFan — mirrors the old in-hand canPlay, store-driven.
-// STACKING_SKIP lets the human counter with skip cards only — or with reverses
-// in a 2-player game, where reverse acts as a skip (house rule).
+// STACKING_SKIP lets the human counter only with a card of the top's own type
+// (skip on a skip; reverse on a 2p reverse token) — anything else must ACCEPT.
 function canPlayFromHand(card: CardType): boolean {
   if (!isMyTurn.value) return false
   if (store.actionInProgress) return false
   // A drawn card decision window blocks hand plays entirely.
   if (store.pendingDrawnPlayCard) return false
   if (store.turnState !== 'WAITING_FOR_ACTION' && store.turnState !== 'STACKING_SKIP') return false
-  const twoPlayerReverse = store.players.length === 2 && card.type === 'reverse'
-  if (store.turnState === 'STACKING_SKIP' && card.type !== 'skip' && !twoPlayerReverse) return false
+  if (store.turnState === 'STACKING_SKIP' && card.type !== store.topCard?.type) return false
   if (!store.topCard) return false
   return canPlayCard(card, store.topCard, store.currentColor, store.drawStack)
 }
@@ -292,8 +291,7 @@ function chainSiblingsForHand(card: CardType): CardType[] {
   if (!isMyTurn.value) return []
   if (store.pendingDrawnPlayCard) return []
   if (store.turnState !== 'WAITING_FOR_ACTION' && store.turnState !== 'STACKING_SKIP') return []
-  const twoPlayerReverse = store.players.length === 2 && card.type === 'reverse'
-  if (store.turnState === 'STACKING_SKIP' && card.type !== 'skip' && !twoPlayerReverse) return []
+  if (store.turnState === 'STACKING_SKIP' && card.type !== store.topCard?.type) return []
   if (store.actionInProgress) return []
   if (showColorPicker.value) return []
   if (!store.topCard) return []

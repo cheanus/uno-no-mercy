@@ -151,27 +151,17 @@ export function registerMcpTools(pinia: Pinia): void {
         return myHand().filter((c) => canPlayCard(c, top, color, drawStack))
     }
 
-    // Skip-token gate: while STACKING_SKIP the only legal counters are skip
-    // cards (or reverses in a 2-player game) that still match the top card,
-    // plus accepting a token — mirrors the game-server gate exactly.
+    // Skip-token gate: while STACKING_SKIP the only legal counters are cards
+    // of the top's own type (skip on a skip, reverse on a 2p reverse token),
+    // plus accepting a token — mirrors the engine gate exactly.
     const inSkipGate = (): boolean => turnStateOf() === 'STACKING_SKIP'
-
-    const twoPlayers = (): boolean => {
-        if (mode() === 'multi') return (mp.gamePlayers ?? []).length === 2
-        if (mode() === 'single') return sp.players.filter((p) => !p.isEliminated).length === 2
-        return false
-    }
 
     const counterPlays = (): Card[] => {
         if (!inSkipGate()) return []
         const top = topCard()
         if (!top) return []
         const { color } = ruleContext()
-        return myHand().filter(
-            (c) =>
-                (c.type === 'skip' || (twoPlayers() && c.type === 'reverse')) &&
-                canPlayCard(c, top, color, 0),
-        )
+        return myHand().filter((c) => c.type === top.type && canPlayCard(c, top, color, 0))
     }
 
     // Chain family of a card: number chains group by value; draw cards by their
@@ -489,7 +479,7 @@ export function registerMcpTools(pinia: Pinia): void {
                 const top = topCard()
                 const { color, drawStack } = ruleContext()
                 const legalHere = inSkipGate()
-                    ? (card.type === 'skip' || (twoPlayers() && card.type === 'reverse')) && canPlayCard(card, top!, color, 0)
+                    ? card.type === top!.type && canPlayCard(card, top!, color, 0)
                     : canPlayCard(card, top!, color, drawStack)
                 if (!top || !legalHere) {
                     throw new Error('That card is not a legal play right now. See get_state.required_action.')
@@ -538,11 +528,10 @@ export function registerMcpTools(pinia: Pinia): void {
                 if (!top) throw new Error('No top card — the game has not started.')
                 const { color, drawStack } = ruleContext()
                 const stack = inSkipGate() ? 0 : drawStack
-                // Gate mirror: while a skip stack is travelling, a chain may only
-                // counter with skip cards (or reverses in 2p).
+                // Gate mirror: while a skip stack is travelling, a chain may
+                // only counter with cards of the top's own type.
                 const firstLegal = inSkipGate()
-                    ? (cards[0]!.type === 'skip' || (twoPlayers() && cards[0]!.type === 'reverse')) &&
-                      canPlayCard(cards[0]!, top, color, 0)
+                    ? cards[0]!.type === top.type && canPlayCard(cards[0]!, top, color, 0)
                     : canPlayCard(cards[0]!, top, color, drawStack)
                 if (!firstLegal) {
                     throw new Error('The first card of the chain is not a legal play right now. See get_state.required_action.')

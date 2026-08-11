@@ -263,41 +263,89 @@ describe('canPlayCard stacking', () => {
     })
 })
 
-describe('canPlayCard skip/reverse same-type house rule', () => {
+describe('canPlayCard standard matching on skip/reverse tops', () => {
     const redSkip = card('c-top-rs', 'red', 'skip')
     const redReverse = card('c-top-rr', 'red', 'reverse')
 
-    it('a Reverse top is answered only by another Reverse (or a wild) — no color match', () => {
-        // The reported bug: a same-color Skip must NOT follow a Reverse.
-        expect(canPlayCard(card('a', 'red', 'skip'), redReverse, 'red', 0)).toBe(false)
-        // A different-color Skip is out too (type mismatch).
-        expect(canPlayCard(card('b', 'blue', 'skip'), redReverse, 'red', 0)).toBe(false)
-        // Same-color numbers are also excluded — “只能同类接”.
-        expect(canPlayCard(red5, redReverse, 'red', 0)).toBe(false)
-        expect(canPlayCard(card('c', 'blue', 'number', 9), redReverse, 'red', 0)).toBe(false)
-        // Any-color Reverse matches by type; wilds are always playable.
+    it('skip/reverse tops match by color or type like any other top', () => {
+        // The reported scenario: after a blue Skip, a blue number is playable.
+        expect(canPlayCard(card('b3', 'blue', 'number', 3), card('top-bsk', 'blue', 'skip'), 'blue', 0)).toBe(true)
+        // A red number follows a red Reverse too.
+        expect(canPlayCard(red5, redReverse, 'red', 0)).toBe(true)
+        // Any-color same-type action matches by symbol.
         expect(canPlayCard(card('d', 'blue', 'reverse'), redReverse, 'red', 0)).toBe(true)
-        expect(canPlayCard(card('e', 'red', 'reverse'), redReverse, 'red', 0)).toBe(true)
-        expect(canPlayCard(card('f', 'wild', 'draw6'), redReverse, 'red', 0)).toBe(true)
+        expect(canPlayCard(card('c', 'green', 'skip'), redSkip, 'red', 0)).toBe(true)
+        // A same-color Skip DOES follow a red Reverse once the token is gone —
+        // the same-type restriction lives in the STACKING_SKIP gate only.
+        expect(canPlayCard(card('a', 'red', 'skip'), redReverse, 'red', 0)).toBe(true)
+        // Wilds are always playable.
+        expect(canPlayCard(card('e', 'wild', 'wildColorRoulette'), redSkip, 'red', 0)).toBe(true)
+        // Mismatched color+type still rejects.
+        expect(canPlayCard(card('f', 'blue', 'number', 9), redReverse, 'red', 0)).toBe(false)
+    })
+})
+
+describe('playCard STACKING_SKIP same-type counter gate', () => {
+    const redSkip = card('c-top-rs', 'red', 'skip')
+    const redReverse = card('c-top-rr', 'red', 'reverse')
+
+    it('rejects a same-color number while a skip token is landing', () => {
+        const s = makeState({
+            players: [player('p-0', 'You', [red5]), player('p-1', 'B1')],
+            discardPile: [redSkip],
+            turnState: 'STACKING_SKIP',
+            skipStack: 2,
+        })
+        const res = playCard(s, 'p-0', red5.id)
+        expect(res.ok).toBe(false)
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual([red5.id])
     })
 
-    it('a Skip top is answered only by another Skip (or a wild) — no color match', () => {
-        expect(canPlayCard(card('a', 'red', 'reverse'), redSkip, 'red', 0)).toBe(false)
-        expect(canPlayCard(red5, redSkip, 'red', 0)).toBe(false)
-        expect(canPlayCard(card('b', 'green', 'skip'), redSkip, 'red', 0)).toBe(true)
-        expect(canPlayCard(card('c', 'red', 'skip'), redSkip, 'red', 0)).toBe(true)
-        expect(canPlayCard(card('d', 'wild', 'wildColorRoulette'), redSkip, 'red', 0)).toBe(true)
+    it('rejects a same-color Skip on a Reverse top (2p) — only Reverse counters', () => {
+        const redSkipH = card('c-h-rs', 'red', 'skip')
+        const s = makeState({
+            players: [player('p-0', 'You', [redSkipH]), player('p-1', 'B1')],
+            discardPile: [redReverse],
+            turnState: 'STACKING_SKIP',
+            skipStack: 1,
+        })
+        const res = playCard(s, 'p-0', redSkipH.id)
+        expect(res.ok).toBe(false)
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual([redSkipH.id])
     })
 
-    it('skip/reverse cards keep normal color matching on non-action tops', () => {
-        // Playing a red Skip on a red 5 stays legal — the rule targets the TOP.
-        expect(canPlayCard(redSkip, red5, 'red', 0)).toBe(true)
-        expect(canPlayCard(redReverse, red5, 'red', 0)).toBe(true)
-        // And on other action tops (draw, skipEveryone…) color still works.
-        const topD2 = card('t', 'red', 'draw2')
-        expect(canPlayCard(redSkip, topD2, 'red', 0)).toBe(true)
-        const topSE = card('t2', 'red', 'skipEveryone')
-        expect(canPlayCard(redSkip, topSE, 'red', 0)).toBe(true)
+    it('allows a same-type counter (skip on a skip, reverse on a 2p reverse)', () => {
+        const blueSkip = card('c-h-bs', 'blue', 'skip')
+        const s1 = makeState({
+            players: [player('p-0', 'You', [blueSkip]), player('p-1', 'B1')],
+            discardPile: [redSkip],
+            turnState: 'STACKING_SKIP',
+            skipStack: 2,
+        })
+        expect(playCard(s1, 'p-0', blueSkip.id).ok).toBe(true)
+
+        const blueRev = card('c-h-br', 'blue', 'reverse')
+        const s2 = makeState({
+            players: [player('p-0', 'You', [blueRev]), player('p-1', 'B1')],
+            discardPile: [redReverse],
+            turnState: 'STACKING_SKIP',
+            skipStack: 1,
+        })
+        expect(playCard(s2, 'p-0', blueRev.id).ok).toBe(true)
+    })
+
+    it('rejects a skip chain on a Reverse top (2p) — only Reverse counters', () => {
+        const redSkipH = card('c-h-rs', 'red', 'skip')
+        const blueSkipH = card('c-h-bs', 'blue', 'skip')
+        const s = makeState({
+            players: [player('p-0', 'You', [redSkipH, blueSkipH]), player('p-1', 'B1')],
+            discardPile: [redReverse],
+            turnState: 'STACKING_SKIP',
+            skipStack: 1,
+        })
+        const res = playCards(s, 'p-0', [redSkipH.id, blueSkipH.id], blueSkipH.id)
+        expect(res.ok).toBe(false)
+        expect(s.players[0]!.hand.map(c => c.id)).toEqual([redSkipH.id, blueSkipH.id])
     })
 })
 

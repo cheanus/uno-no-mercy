@@ -162,6 +162,16 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
     const card = player.hand[cardIndex]!
     if (!canPlayCard(card, top, s.currentColor, s.drawStack, s.stackingMode)) return { ok: false, events: ev }
 
+    // «村规»: while a skip stack is landing (STACKING_SKIP), the only legal
+    // play is a counter of the SAME type as the top card — skip on a skip,
+    // reverse on a reverse (2p reverse tokens). Tokens always sit on a
+    // skip/reverse top; any other top answers nothing. Everything else must
+    // ACCEPT.
+    if (s.turnState === 'STACKING_SKIP') {
+        const counterType = top.type === 'skip' || top.type === 'reverse' ? top.type : null
+        if (card.type !== counterType) return { ok: false, events: ev }
+    }
+
     player.hand.splice(cardIndex, 1)
     s.discardPile.push(card)
 
@@ -268,6 +278,14 @@ export function playCards(
         .filter((c): c is Card => !!c)
     if (chain.length !== cardIds.length) return { ok: false, events: ev }
     if (!canChainCards(chain, top, s.currentColor, s.drawStack, s.stackingMode)) return { ok: false, events: ev }
+
+    // «村规»: a skip stack is answered only by same-type counters — every
+    // chain card must be the top's own type (skip on a skip, reverse on a
+    // 2p reverse token). Anything else must ACCEPT.
+    if (s.turnState === 'STACKING_SKIP') {
+        const counterType = top.type === 'skip' || top.type === 'reverse' ? top.type : null
+        if (chain.some(c => c.type !== counterType)) return { ok: false, events: ev }
+    }
 
     // The chain card that lands on top — drives color + effects like a single play.
     const chainTop = chain.find(c => c.id === topCardId)

@@ -919,13 +919,12 @@ function handleDiscardAllDump(dumpIds: string[]) {
 }
 
 // Predicate handed to HandFan so it can style/gate cards without owning game state.
-// STACKING_SKIP lets the human counter with skip cards only — or with reverses
-// in a 2-player game, where reverse acts as a skip (house rule).
+// STACKING_SKIP lets the human counter only with a card of the top's own type
+// (skip on a skip; reverse on a 2p reverse token) — anything else must ACCEPT.
 function canPlayFromHand(card: Card): boolean {
   if (!isMyTurn.value) return false
   if (turnState.value !== 'WAITING_FOR_ACTION' && turnState.value !== 'STACKING_SKIP') return false
-  const twoPlayerReverse = mpStore.gamePlayers.length === 2 && card.type === 'reverse'
-  if (turnState.value === 'STACKING_SKIP' && card.type !== 'skip' && !twoPlayerReverse) return false
+  if (turnState.value === 'STACKING_SKIP' && card.type !== topCard.value?.type) return false
   if (!topCard.value) return false
   return canPlayCard(card, topCard.value, currentColor.value, drawStack.value)
 }
@@ -935,8 +934,7 @@ function canPlayFromHand(card: Card): boolean {
 function chainSiblingsForHand(card: Card): Card[] {
   if (!isMyTurn.value) return []
   if (turnState.value !== 'WAITING_FOR_ACTION' && turnState.value !== 'STACKING_SKIP') return []
-  const twoPlayerReverse = mpStore.gamePlayers.length === 2 && card.type === 'reverse'
-  if (turnState.value === 'STACKING_SKIP' && card.type !== 'skip' && !twoPlayerReverse) return []
+  if (turnState.value === 'STACKING_SKIP' && card.type !== topCard.value?.type) return []
   if (mpStore.actionInProgress) return []
   if (showColorPicker.value) return []
   if (!topCard.value) return []

@@ -750,15 +750,14 @@ export const useGameStore = defineStore('game', () => {
             return
         }
 
-        // House rule — skip stack: the bot faces N stacked skips. Counter
-        // with one skip if it can (or a reverse in 2p, where reverse == skip);
-        // otherwise accept the stack.
+        // House rule — skip stack: the bot faces N stacked skips. Counter only
+        // with a card of the top's own type (skip on a skip, reverse on a 2p
+        // reverse token); otherwise accept the stack.
         if (turnState.value === 'STACKING_SKIP') {
             const top = topCard.value
             if (!top) return
             const playableSkips = bot.hand.filter(c =>
-                (c.type === 'skip' || (players.value.length === 2 && c.type === 'reverse'))
-                && canPlayCard(c, top, currentColor.value, 0)
+                c.type === top.type && canPlayCard(c, top, currentColor.value, 0)
             )
             if (playableSkips.length > 0) playerActionPlayCard(playableSkips[0]!)
             else acceptSkipStackStore()

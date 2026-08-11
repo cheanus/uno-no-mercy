@@ -35,13 +35,10 @@ export function canPlayCard(
     // Wilds are always playable
     if (card.color === 'wild') return true
 
-    // Color Match. «村规»: a Skip or Reverse on top is answered only by its
-    // own type (or a wild) — color plays no role there: a red Skip cannot
-    // follow a red Reverse, and vice versa. All other tops still match by
-    // color as usual.
-    if (card.color === currentColor && topCard.type !== 'skip' && topCard.type !== 'reverse') {
-        return true
-    }
+    // Color Match. A Skip/Reverse top follows normal matching — the same-type
+    // counter restriction lives only in the STACKING_SKIP turn state (engine
+    // playCard), so a blue number can follow a blue Skip once the token is gone.
+    if (card.color === currentColor) return true
 
     // Value/Symbol Match
     if (card.type === topCard.type) {
