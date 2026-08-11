@@ -114,30 +114,70 @@ npm run build
 npm run preview   # test the production build locally
 ```
 
-### Deploy to Cloudflare Pages
+### Deploy
 
-The production site runs on [Cloudflare Pages](https://pages.cloudflare.com).
+Nothing deploys automatically — this fork has no GitHub connection, so both
+artifacts ship by hand from this machine. There are two pieces, and a
+rules/engine change touches **BOTH**: multiplayer runs on the Worker, while
+single-player runs the same engine inside the frontend bundle.
 
-**Option A: CLI deploy**
+**Prerequisites**
+
+- pnpm — the fork's package manager (never `npm install` here).
+- Cloudflare auth: `npx wrangler login` (browser OAuth), or export
+  `CLOUDFLARE_API_TOKEN` for headless runs. OAuth credentials live in
+  `~/.config/.wrangler/config/default.toml` and auto-refresh; in a headless
+  shell `wrangler whoami` can hang on the refresh flow — an API token avoids
+  that entirely.
+- `frontend/.env` configured with `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`
+  and `VITE_GAME_SERVER_URL` (see *Set up Supabase* above; `.env` is gitignored).
+
+**1. Frontend → Cloudflare Pages**
 
 ```bash
 cd frontend
-npm run build
-npx wrangler pages deploy dist --project-name uno-no-mercy   # Pages project name predates the rebrand
+pnpm install        # first time only
+pnpm build          # the gate: vue-tsc typecheck + vite build
+cd ..               # MUST deploy from the repo root so the root-level functions/ bundle ships
+npx wrangler pages deploy frontend/dist --project-name uno-no-mercy --branch mine
 ```
 
-**Option B: GitHub auto-deploy**
+- The Pages production branch is **`mine`**, not `main`. Dropping `--branch`
+  deploys to a branch alias and never reaches the production URL
+  (`uno.caveallegory.cn`).
+- Custom domain: `uno.caveallegory.cn` CNAMEs to `uno-no-mercy-ecd.pages.dev`
+  at Tencent DNS; Pages provisions its own certificate, nothing to do there.
+- Verify: `curl -I https://uno.caveallegory.cn` (edge propagation can lag the
+  deploy by a minute).
 
-1. Go to [Cloudflare Dashboard > Pages](https://dash.cloudflare.com/?to=/:account/pages)
-2. Create a project and connect your GitHub repo
-3. Set build configuration:
-   - **Build command:** `npm run build`
-   - **Build output directory:** `dist`
-   - **Root directory:** `frontend`
-4. Add environment variables:
-   - `VITE_SUPABASE_URL` - your Supabase project URL
-   - `VITE_SUPABASE_ANON_KEY` - your Supabase anon key
-5. Every push to `main` auto-deploys
+**2. Game server Worker → Cloudflare**
+
+```bash
+cd game-server
+pnpm deploy         # wrangler deploy (needs wrangler login / CLOUDFLARE_API_TOKEN)
+curl https://uno-game-server.lin-pyw.workers.dev/health
+```
+
+`/health` fields: `resultsPersistence` reflects the `SUPABASE_SERVICE_KEY`
+secret — set it from `game-server/` with
+`echo -n '<service key>' | npx wrangler secret put SUPABASE_SERVICE_KEY`.
+`voice` reflects the RealtimeKit secrets; unset means `voice:false` and JOIN
+VOICE answers `voice-unavailable`, which is harmless.
+
+**Consistency traps (both have bitten before)**
+
+- The frontend signs users into `VITE_SUPABASE_URL`, and the Worker introspects
+  every auth token against ITS OWN Supabase project (`game-server/wrangler.toml`
+  `[vars]`, or `.dev.vars` locally). They MUST be the same project or every
+  login is rejected. Never point `VITE_GAME_SERVER_URL` at the upstream worker.
+- Every new frontend origin must be added to the `corsOrigin` allowlist in
+  `game-server/src/index.ts` and the Worker redeployed — browsers reject the
+  calls with `Failed to fetch` otherwise. The Pages subdomain carries a random
+  `-ecd` suffix, so a fresh origin never matches an upstream pattern, and the
+  new `Access-Control-Allow-Origin` header can lag the deploy by a minute.
+- After a rules/engine change: deploy BOTH. The Worker holds the authoritative
+  multiplayer state; the frontend bundle holds the single-player engine and the
+  help pages.
 
 ### Supabase proxy (optional)
 
