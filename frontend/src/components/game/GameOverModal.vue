@@ -199,7 +199,7 @@ function sharePayload() {
     biggestStack: props.stats?.biggestStack ?? 0,
     unosCalled: props.stats?.unosCalled ?? 0,
     peakHand: props.stats?.peakHand ?? 0,
-    siteUrl: 'open-mercy.com',
+    siteUrl: 'uno.caveallegory.cn',
   }
 }
 
@@ -246,7 +246,7 @@ async function mintKillUrl(): Promise<string | null> {
     })
 
   if (error) return null
-  killUrl.value = `https://open-mercy.com/k/${code}`
+  killUrl.value = `https://uno.caveallegory.cn/k/${code}`
   return killUrl.value
 }
 
@@ -336,7 +336,7 @@ async function shareWithImage(opts: { text: string; url: string; fallbackUrl: st
   window.open(opts.fallbackUrl, '_blank')
 }
 
-const SITE_URL = 'https://open-mercy.com'
+const SITE_URL = 'https://uno.caveallegory.cn'
 const shareText = () => props.mode === 'mp'
   ? 'Just destroyed my friends in Open Mercy. No mercy given. Play me if you dare.'
   : 'Just destroyed the bot in Open Mercy. No mercy given. Play me if you dare.'

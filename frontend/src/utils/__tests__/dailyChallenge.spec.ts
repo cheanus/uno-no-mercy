@@ -41,7 +41,7 @@ describe('buildDailyShareText', () => {
     })
 
     it('ends with the URL so the share is a funnel, not just a brag', () => {
-        expect(buildDailyShareText({ ...base }).trim().endsWith('open-mercy.com/daily')).toBe(true)
+        expect(buildDailyShareText({ ...base }).trim().endsWith('uno.caveallegory.cn/daily')).toBe(true)
     })
 
     it('carries no emoji — the grid lives in the image, not the text', () => {

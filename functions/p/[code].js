@@ -56,7 +56,7 @@ export async function onRequestGet(context) {
     if (profile.best_win_streak > 1) brags.push(`${profile.best_win_streak}-win streak`)
     brags.push(`${profile.games} games played`)
     const description = `${brags.join(' · ')}. Think you can beat ${profile.username}? Play free — no download.`
-    const pageUrl = `https://open-mercy.com/p/${code}`
+    const pageUrl = `https://uno.caveallegory.cn/p/${code}`
 
     const setContent = (value) => ({
         element(el) { el.setAttribute('content', value) },

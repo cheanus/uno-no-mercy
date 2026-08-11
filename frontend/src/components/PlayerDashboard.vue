@@ -402,7 +402,7 @@ function renderShareCanvas() {
 
   ctx.fillStyle = '#52525b'
   ctx.font = '12px monospace'
-  ctx.fillText('open-mercy.com', 30, 380)
+  ctx.fillText('uno.caveallegory.cn', 30, 380)
 }
 
 function generateShareCard() {
@@ -421,17 +421,17 @@ function downloadCard() {
 
 function shareToTwitter() {
   const text = encodeURIComponent(getShareText())
-  const url = encodeURIComponent('https://open-mercy.com')
+  const url = encodeURIComponent('https://uno.caveallegory.cn')
   window.open(`https://twitter.com/intent/tweet?text=${text}&url=${url}`, '_blank')
 }
 
 function shareToWhatsApp() {
-  const text = encodeURIComponent(getShareText() + '\n\nhttps://open-mercy.com')
+  const text = encodeURIComponent(getShareText() + '\n\nhttps://uno.caveallegory.cn')
   window.open(`https://wa.me/?text=${text}`, '_blank')
 }
 
 function copyShareLink() {
-  const text = getShareText() + '\n\nhttps://open-mercy.com'
+  const text = getShareText() + '\n\nhttps://uno.caveallegory.cn'
   navigator.clipboard?.writeText(text)
   copied.value = true
   setTimeout(() => (copied.value = false), 2000)

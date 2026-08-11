@@ -10,7 +10,7 @@
  * brag; the page carries the Play button.
  */
 
-const CANONICAL_ORIGIN = 'https://open-mercy.com'
+const CANONICAL_ORIGIN = 'https://uno.caveallegory.cn'
 
 /**
  * Mirrors KILL_TIERS in src/utils/killCard.ts (Pages Functions can't import

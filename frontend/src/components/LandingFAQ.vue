@@ -50,7 +50,7 @@ gsap.registerPlugin(ScrollTrigger)
 const faqs = [
   {
     q: 'Can I play Open Mercy online?',
-    a: 'Yes. Open Mercy runs directly in your web browser at open-mercy.com. There is nothing to install - open the page and play.',
+    a: 'Yes. Open Mercy runs directly in your web browser at uno.caveallegory.cn. There is nothing to install - open the page and play.',
   },
   {
     q: 'Is the game free?',

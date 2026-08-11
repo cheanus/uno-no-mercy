@@ -114,7 +114,7 @@ async function submit() {
         _subject: 'Open Mercy - New feedback',
         _template: 'box',
         message: payload.message,
-        reply_to: payload.email || 'no-reply@open-mercy.com',
+        reply_to: payload.email || 'no-reply@uno.caveallegory.cn',
         user_id: payload.user_id || 'guest',
         page: payload.page,
         user_agent: payload.user_agent,

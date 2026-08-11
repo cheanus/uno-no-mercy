@@ -587,7 +587,7 @@ async function onShareDaily() {
                 turns: rec.turns,
                 cells: dailyCells.value,
                 percentile: dailyPercentile.value,
-                siteUrl: 'open-mercy.com',
+                siteUrl: 'uno.caveallegory.cn',
             })
             if (blob) {
                 await shareOrDownload(blob, `open-mercy-daily-${rec.date}.png`)

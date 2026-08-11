@@ -68,7 +68,7 @@ export function buildDailyShareText(rec: DailyRecord, rank?: DailyRank): string 
         // Ceil so the fastest solver of the day reads "top 1%", not "top 0%".
         parts.push(`top ${Math.max(1, Math.ceil((rank.rank / rank.total) * 100))}%`)
     }
-    return `${parts.join(' - ')}\n\nopen-mercy.com/daily`
+    return `${parts.join(' - ')}\n\nuno.caveallegory.cn/daily`
 }
 
 /** Today's record, or null if the player hasn't played today's deal here. */
