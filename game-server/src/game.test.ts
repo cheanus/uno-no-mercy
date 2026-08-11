@@ -247,10 +247,10 @@ describe('PLAY_CARD during STACKING_SKIP', () => {
         expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r5'])
     })
 
-    it('2p: allows a reverse answer — reverse acts as a skip there', () => {
+    it('2p: a reverse answers a REVERSE stack — same type, any color', () => {
         const game = makeGame([seat('p-0'), seat('p-1')])
-        const rev = card('h-rev', 'red', 'reverse')
-        rig(game, [rev, card('b3', 'blue', 'number', 3)], card('top-sk', 'red', 'skip'), 'red',
+        const rev = card('h-rev', 'blue', 'reverse')
+        rig(game, [rev, card('b3', 'blue', 'number', 3)], card('top-rv', 'red', 'reverse'), 'red',
             [], { turnState: 'STACKING_SKIP', skipStack: 2 })
 
         const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
@@ -300,7 +300,7 @@ describe('PLAY_CARD during STACKING_SKIP', () => {
         expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-rev'])
     })
 
-    it('2p: a matched reverse answers a skip stack (same color beats type mismatch)', () => {
+    it('2p: a same-color reverse no longer answers a SKIP stack — 村规: only skips follow a skip', () => {
         const game = makeGame([seat('p-0'), seat('p-1')])
         const rev = card('h-rev', 'blue', 'reverse')
         rig(game, [rev], card('top-bsk', 'blue', 'skip'), 'blue',
@@ -308,9 +308,8 @@ describe('PLAY_CARD during STACKING_SKIP', () => {
 
         const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'h-rev' })
 
-        expect(res.ok).toBe(true)
-        expect(game.engine.skipStack).toBe(1)
-        expect(game.engine.turnState).toBe('STACKING_SKIP')
+        expect(res.ok).toBe(false)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-rev'])
     })
 })
 

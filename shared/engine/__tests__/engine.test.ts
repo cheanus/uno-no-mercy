@@ -263,6 +263,44 @@ describe('canPlayCard stacking', () => {
     })
 })
 
+describe('canPlayCard skip/reverse same-type house rule', () => {
+    const redSkip = card('c-top-rs', 'red', 'skip')
+    const redReverse = card('c-top-rr', 'red', 'reverse')
+
+    it('a Reverse top is answered only by another Reverse (or a wild) — no color match', () => {
+        // The reported bug: a same-color Skip must NOT follow a Reverse.
+        expect(canPlayCard(card('a', 'red', 'skip'), redReverse, 'red', 0)).toBe(false)
+        // A different-color Skip is out too (type mismatch).
+        expect(canPlayCard(card('b', 'blue', 'skip'), redReverse, 'red', 0)).toBe(false)
+        // Same-color numbers are also excluded — “只能同类接”.
+        expect(canPlayCard(red5, redReverse, 'red', 0)).toBe(false)
+        expect(canPlayCard(card('c', 'blue', 'number', 9), redReverse, 'red', 0)).toBe(false)
+        // Any-color Reverse matches by type; wilds are always playable.
+        expect(canPlayCard(card('d', 'blue', 'reverse'), redReverse, 'red', 0)).toBe(true)
+        expect(canPlayCard(card('e', 'red', 'reverse'), redReverse, 'red', 0)).toBe(true)
+        expect(canPlayCard(card('f', 'wild', 'draw6'), redReverse, 'red', 0)).toBe(true)
+    })
+
+    it('a Skip top is answered only by another Skip (or a wild) — no color match', () => {
+        expect(canPlayCard(card('a', 'red', 'reverse'), redSkip, 'red', 0)).toBe(false)
+        expect(canPlayCard(red5, redSkip, 'red', 0)).toBe(false)
+        expect(canPlayCard(card('b', 'green', 'skip'), redSkip, 'red', 0)).toBe(true)
+        expect(canPlayCard(card('c', 'red', 'skip'), redSkip, 'red', 0)).toBe(true)
+        expect(canPlayCard(card('d', 'wild', 'wildColorRoulette'), redSkip, 'red', 0)).toBe(true)
+    })
+
+    it('skip/reverse cards keep normal color matching on non-action tops', () => {
+        // Playing a red Skip on a red 5 stays legal — the rule targets the TOP.
+        expect(canPlayCard(redSkip, red5, 'red', 0)).toBe(true)
+        expect(canPlayCard(redReverse, red5, 'red', 0)).toBe(true)
+        // And on other action tops (draw, skipEveryone…) color still works.
+        const topD2 = card('t', 'red', 'draw2')
+        expect(canPlayCard(redSkip, topD2, 'red', 0)).toBe(true)
+        const topSE = card('t2', 'red', 'skipEveryone')
+        expect(canPlayCard(redSkip, topSE, 'red', 0)).toBe(true)
+    })
+})
+
 describe('playCard', () => {
     it('detects a win when wildColorRoulette is played as the last card', () => {
         const roulette = card('c-roul', 'wild', 'wildColorRoulette')
