@@ -122,6 +122,7 @@
           <li><a href="#basic-play">Basic Play</a></li>
           <li><a href="#cards">All Cards &amp; Effects</a></li>
           <li><a href="#stacking">Draw Stacking Rules</a></li>
+          <li><a href="#house-rules">House Rules on Open Mercy</a></li>
           <li><a href="#mercy">The Mercy Rule (Elimination at 25)</a></li>
           <li><a href="#uno-call">UNO Call &amp; Penalty</a></li>
           <li><a href="#scoring">Scoring</a></li>
@@ -175,9 +176,9 @@
       <section id="basic-play">
         <h2>Basic Play</h2>
         <p>On your turn, play one card that matches the top discard by <strong>color</strong>, <strong>number</strong>, or <strong>symbol</strong>. Wild cards can be played on any color.</p>
-        <p>If you can't play, draw cards from the deck until you draw a playable one - then you <strong>must</strong> play it immediately.</p>
+        <p>If you can't play, draw one card from the deck. If the drawn card is playable you may <strong>play it immediately or keep it and pass</strong>.</p>
         <div class="callout">
-          <strong>House rule alternative:</strong> Many groups let you draw just one card per turn instead of "draw until playable." Decide before the round starts.
+          <strong>On Open Mercy:</strong> we play "draw one, play or pass" (many groups play "draw until playable" instead — decide before the round starts).
         </div>
       </section>
 
@@ -201,7 +202,7 @@
             <tr><td>Reverse</td><td>Reverses turn direction. In 2-player games, acts as a Skip.</td></tr>
             <tr><td>Draw 2 (+2)</td><td>Next player draws 2 cards and loses their turn (unless stacked).</td></tr>
             <tr><td>Wild</td><td>Play on any color. The player who plays it chooses the next color.</td></tr>
-            <tr><td>Wild Draw 4 (+4)</td><td>Next player draws 4 and loses their turn. Choose the next color.</td></tr>
+            <tr><td>Draw 4 (+4)</td><td>Colored card. Next player draws 4 and loses their turn (unless stacked) — it does not change the color (unlike classic UNO's wild +4).</td></tr>
           </tbody>
         </table>
 
@@ -233,8 +234,8 @@
             <tr>
               <td>7 - Swap</td>
               <td>
-                When you play a 7, you may swap your entire hand with another player.
-                In our online version, you can also choose to keep your own hand.
+                When you play a 7, you <strong>must</strong> swap your entire hand with another
+                player of your choice.
               </td>
             </tr>
             <tr>
@@ -246,8 +247,9 @@
             <tr>
               <td>Wild Reverse Draw 4</td>
               <td>
-                Wild + Draw 4 + reverses direction. In 2-player games, the +4 goes to your opponent
-                (we follow this rule; some house rules send it back to you).
+                Wild + Draw 4 + reverses direction. In 2-player games the first +4
+                <strong>boomerangs back at you</strong> — each +4 flips the direction, so a
+                second one sends the +8 at your opponent.
               </td>
             </tr>
             <tr>
@@ -264,40 +266,55 @@
       <section id="stacking">
         <h2>Draw Stacking Rules</h2>
         <p>
-          Stacking is the most-debated rule in UNO No Mercy. When a Draw card is played, the next player can sometimes "stack" their own Draw card on top, passing the accumulated penalty to the player after them. Three common rule variants exist:
+          Stacking is the most-debated rule in UNO No Mercy. When a Draw card is played, the next player can "stack" their own Draw card on top, passing the accumulated penalty to the player after them. Open Mercy plays one fixed rule:
         </p>
         <div class="callout">
           <strong>Deeper dive:</strong> <a href="/rules/stacking/">Can you stack draw cards?</a> covers the full stack-on-stack matrix, worked examples, and the edge cases that start arguments.
         </div>
 
-        <h3>Official Rule (Equal or Higher)</h3>
+        <h3>The Rule We Play (Equal or Higher)</h3>
         <p>
           A Draw card can only be stacked if its value is <strong>equal to or higher than</strong> the top card.
-          So a +4 cannot go on a +10, but a +10 can go on a +6.
+          So a +4 cannot go on a +10, but a +10 can go on a +6. Color, symbol and wild-ness play no role
+          on a stack — a colored +4 can pile onto a Wild Reverse Draw 4, and a +6 answers a +4 of any color.
         </p>
         <p>
-          This is the printed rule and the default we use. It rewards holding higher-value Draw cards.
-        </p>
-
-        <h3>House Rule (Wild Cards Stack on Anything)</h3>
-        <p>
-          Wild Draw cards (Wild +4, Wild Reverse Draw 4) can stack on any colored Draw card regardless of value.
-          Colored Draw cards still follow the equal-or-higher rule. This is one of the most common house rules.
-        </p>
-
-        <h3>Casual Rule (Anything Goes)</h3>
-        <p>
-          Any Draw card stacks on any Draw card. A +2 can go on a +10. The game becomes more chaotic and luck-based.
+          This is the printed rule and the only one Open Mercy plays. It rewards holding higher-value Draw cards.
         </p>
 
         <div class="callout success">
-          <strong>On our site:</strong> the host of each multiplayer game picks the stacking rule when creating the room. The selection is shown in the waiting room so joiners know what they're getting into.
+          <strong>On Open Mercy:</strong> one fixed rule — equal or higher value, always. Many table groups play
+          variants instead: "wild draws stack on anything" (wild +4/+6/+10 escape the value bar while colored
+          draws stay strict) or "anything goes" (a +2 can answer a +10). We don't offer those modes.
         </div>
+
+        <h3>Wild Reverse Draw 4 on a Stack</h3>
+        <p>
+          The Wild Reverse Draw 4 carries a value of 4, so it answers any stack of +4 or less — and each one
+          flips the direction of play, sending the accumulating stack back the way it came.
+        </p>
 
         <h3>What Happens When You Can't Stack</h3>
         <p>
           If you don't have a stackable Draw card, you must draw the full accumulated penalty. So if a +10 was played and then a +6 was stacked on it, the next player who can't continue stacking draws all 16 cards.
         </p>
+      </section>
+
+      <section id="house-rules">
+        <h2>House Rules on Open Mercy</h2>
+        <p>
+          Open Mercy is a <em>村规</em> (house-rule) fork. Beyond the official No Mercy rules above, this site
+          plays a fixed set of table rules — there is no mode picker:
+        </p>
+        <ul>
+          <li><strong>Draw one, play or pass.</strong> If you can't play, draw exactly one card. If it's playable you may play it immediately, or keep it and pass the turn.</li>
+          <li><strong>One stacking rule.</strong> A draw card answers a stack only with an equal or higher value — color and wild-ness don't matter on a stack (a colored +4 can pile onto a Wild Reverse Draw 4).</li>
+          <li><strong>Skip tokens.</strong> A Skip (or a Reverse in 2-player, which acts as a skip there) can be countered by another of the same type; otherwise each un-answered skip skips you once and the rest move on to the next player.</li>
+          <li><strong>Chains.</strong> Play matching same-value cards in one move and effects stack. A chain of 4+ number cards may go <strong>Dragon</strong>: draw up to 24 cards and play again.</li>
+          <li><strong>The dealer is a player.</strong> The opening discard is treated as the dealer's play — a wild opening names a color, a skip opening skips the first player, and so on.</li>
+          <li><strong>Discard All dumps a subset.</strong> You pick which same-colored cards ride along — any subset, or none.</li>
+          <li><strong>2-player Wild Reverse Draw 4.</strong> The +4 boomerangs: the player who plays it faces their own stack (odd chain of +4s). A second +4 sends the +8 at the opponent (even chain), a third lands back on you — and so on.</li>
+        </ul>
       </section>
 
       <section id="mercy">
@@ -353,7 +370,7 @@
         <p>Some rules change when only two players are at the table:</p>
         <ul>
           <li><strong>Reverse</strong> acts as a Skip.</li>
-          <li><strong>Wild Reverse Draw 4:</strong> we send the +4 penalty to your opponent (since reverse skips them in 2-player, this is the cleanest read). Some house rules send the +4 back to you instead - decide before play.</li>
+          <li><strong>Wild Reverse Draw 4:</strong> the +4 boomerangs back at the player who played it (each +4 flips the direction, so an odd chain of +4s lands on you, an even chain on your opponent).</li>
           <li><strong>0 - Rotate</strong> is essentially a hand swap.</li>
           <li><strong>7 - Swap</strong> only has one possible target.</li>
         </ul>
@@ -407,7 +424,7 @@
 
         <div class="faq-item">
           <div class="faq-q">Does the 7 - Swap have to be played?</div>
-          <p>In the printed rules, yes. In our online version, the player can choose to "keep my hand" instead of swapping. This avoids the awkwardness of being forced into a swap when no opponent has fewer cards.</p>
+          <p>In the printed rules, yes, and Open Mercy follows: playing a 7 forces you to swap hands with a chosen player. There is no "keep my hand" option.</p>
         </div>
 
         <div class="faq-item">

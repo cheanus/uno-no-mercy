@@ -16,7 +16,7 @@
           <h3 class="rules-subhead">BASICS</h3>
           <ul class="rules-list">
             <li>Play a card that matches the <strong>color</strong> or the <strong>number/symbol</strong> on the pile.</li>
-            <li>Can't play? <strong>Draw</strong> from the deck. If the drawn card is playable it plays automatically.</li>
+            <li>Can't play? <strong>Draw one</strong> from the deck — if it's playable you may <strong>play it or keep it and pass</strong>.</li>
             <li>Down to one card? <strong>Call MERCY!</strong> — forget and you're penalized.</li>
             <li>Handed your last card by a <strong>7 swap</strong> / <strong>0 rotate</strong>? You must <strong>call MERCY too</strong> — forget and you can be caught for 2.</li>
           </ul>
@@ -30,20 +30,20 @@
             <li><span class="chip">SKIP</span> <span>Skip the next player's turn.</span></li>
             <li><span class="chip">REV</span> <span>Reverse the direction of play.</span></li>
             <li><span class="chip">SKIP ALL</span> <span><strong>Skip everyone</strong> — you immediately play again.</span></li>
-            <li><span class="chip">DISCARD ALL</span> <span>Dump <strong>every card of that color</strong> from your hand at once.</span></li>
+            <li><span class="chip">DISCARD ALL</span> <span>Dump cards of that color — pick <strong>any subset</strong> (or all) of them.</span></li>
             <li><span class="chip chip-num">7</span> <span><strong>Swap hands</strong> with any player you choose.</span></li>
             <li><span class="chip chip-num">0</span> <span><strong>Everyone passes</strong> their whole hand in the direction of play.</span></li>
             <li><span class="chip chip-wild">ROULETTE</span> <span><strong>Wild Color Roulette.</strong> The victim calls a color, then draws until they hit it. Could be one card — could be ten.</span></li>
-            <li><span class="chip chip-wild">WILD +4 REV</span> <span>Reverse direction <em>and</em> hit the next player with +4.</span></li>
+            <li><span class="chip chip-wild">WILD +4 REV</span> <span>Reverse direction <em>and</em> hit the next player with +4. In a 2-player game the first +4 boomerangs back at <strong>you</strong> — a second one sends the +8 at your opponent.</span></li>
           </ul>
         </section>
 
         <section class="rules-section rules-section--last">
           <h3 class="rules-subhead">STACKING RULES</h3>
           <ul class="rules-list">
-            <li><strong>Official</strong> — stack a draw card only on an equal or higher value.</li>
-            <li><strong>House</strong> — wild draws (+4/+6/+10) stack on anything; colored draws stay strict.</li>
-            <li><strong>Casual</strong> — anything goes, any draw stacks on any draw.</li>
+            <li><strong>Draw stacks</strong> — a draw card answers a stack only with an <strong>equal or higher value</strong>; color and type don't matter on a stack. Whoever can't answer eats the whole pile.</li>
+            <li><strong>Skip stacks</strong> — answer a skip with a skip (or a reverse in 2-player), or eat one skip and the rest move on.</li>
+            <li><strong>Chains</strong> — play matching same-value cards in one go; effects stack. A chain of 4+ number cards can go <strong>Dragon</strong>: draw up to 24 and play again.</li>
           </ul>
         </section>
       </div>
