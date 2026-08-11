@@ -36,6 +36,7 @@ function makeState(overrides: Partial<EngineState> = {}): EngineState {
         dealerIndex: 1,
         direction: 1,
         drawStack: 0,
+        wrd4ChainCount: 0,
         currentColor: 'red',
         turnState: 'WAITING_FOR_ACTION',
         gameState: 'PLAYING',
@@ -1050,6 +1051,118 @@ describe('wildReverseDraw4 parity in 2 players', () => {
         expect(s.currentPlayerIndex).toBe(1)
         expect(s.drawStack).toBe(8)
         expect(s.turnState).toBe('WAITING_FOR_ACTION')
+    })
+
+    it('«bug»: a SECOND single WRD4 on a self-targeted stack sends +8 to the opponent (even total)', () => {
+        // User report: 2p, play WRD4 (self +4), then play another WRD4 — the
+        // +8 must aim at the opponent, not boomerang again.
+        const a = card('w4a', 'wild', 'wildReverseDraw4')
+        const b = card('w4b', 'wild', 'wildReverseDraw4')
+        const s = makeState({
+            players: [player('p-0', 'You', [a, b, red5]), player('p-1', 'B1')],
+        })
+
+        const first = playCard(s, 'p-0', 'w4a')
+        expect(first.ok).toBe(true)
+        expect(s.currentPlayerIndex).toBe(0)
+        expect(s.drawStack).toBe(4)
+        expect(s.wrd4ChainCount).toBe(1)
+
+        const second = playCard(s, 'p-0', 'w4b')
+        expect(second.ok).toBe(true)
+        // Even total (2 WRD4s): direction returned, opponent faces the +8.
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.drawStack).toBe(8)
+        expect(s.direction).toBe(1)
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        expect(second.events.some(e => e.t === 'PLAY_AGAIN')).toBe(false)
+        expect(second.events.some(e => e.t === 'TURN_ADVANCED')).toBe(true)
+    })
+
+    it('a THIRD WRD4 self-targets the current player again (odd total of 3)', () => {
+        const a = card('w4a', 'wild', 'wildReverseDraw4')
+        const b = card('w4b', 'wild', 'wildReverseDraw4')
+        const c = card('w4c', 'wild', 'wildReverseDraw4')
+        const s = makeState({
+            players: [player('p-0', 'You', [a, b, red5]), player('p-1', 'B1', [c, card('p1f', 'blue', 'number', 3)])],
+        })
+
+        playCard(s, 'p-0', 'w4a')
+        playCard(s, 'p-0', 'w4b')
+        // After the even chain the turn sits on the opponent facing +8; a
+        // third WRD4 from them makes the total odd again → self-target.
+        const third = playCard(s, 'p-1', 'w4c')
+
+        expect(third.ok).toBe(true)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.drawStack).toBe(12)
+        expect(s.wrd4ChainCount).toBe(3)
+        expect(third.events.some(e => e.t === 'PLAY_AGAIN')).toBe(true)
+    })
+
+    it('a single-WRD4 chain onto an existing WRD4 stack lands on the opponent (total of 2)', () => {
+        const s = makeState({
+            players: [player('p-0', 'You', [card('w4b', 'wild', 'wildReverseDraw4'), red5]), player('p-1', 'B1')],
+        })
+        // Self-targeted +4 already on the pile (WRD4 #1 done).
+        s.discardPile = [card('w4a', 'wild', 'wildReverseDraw4')]
+        s.drawStack = 4
+        s.wrd4ChainCount = 1
+        s.direction = -1
+
+        const res = playCards(s, 'p-0', ['w4b'], 'w4b')
+
+        expect(res.ok).toBe(true)
+        expect(s.drawStack).toBe(8)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.wrd4ChainCount).toBe(2)
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(false)
+    })
+
+    it('eating the stack resets the chain so a fresh WRD4 self-targets again', () => {
+        const a = card('w4a', 'wild', 'wildReverseDraw4')
+        const b = card('w4b', 'wild', 'wildReverseDraw4')
+        const c = card('w4c', 'wild', 'wildReverseDraw4')
+        const s = makeState({
+            players: [player('p-0', 'You', [a, b, red5]), player('p-1', 'B1', [c, card('p1f', 'blue', 'number', 3)])],
+        })
+
+        playCard(s, 'p-0', 'w4a')
+        playCard(s, 'p-0', 'w4b')
+        expect(s.wrd4ChainCount).toBe(2)
+
+        // Hosts zero the stack when someone eats it (resolveDraw / store).
+        s.drawStack = 0
+        s.wrd4ChainCount = 0
+        s.currentPlayerIndex = 1 // opponent's turn after eating
+
+        const res = playCard(s, 'p-1', 'w4c')
+        expect(res.ok).toBe(true)
+        // Fresh chain of 1 → odd → the player who played it faces +4.
+        expect(s.wrd4ChainCount).toBe(1)
+        expect(s.currentPlayerIndex).toBe(1)
+        expect(s.drawStack).toBe(4)
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(true)
+    })
+
+    it('3+ players: WRD4 stacking never self-targets; the next player in the new direction faces the stack', () => {
+        const s = makeState({
+            players: [player('p-0', 'You', [card('w4b', 'wild', 'wildReverseDraw4'), red5]), player('p-1', 'B1'), player('p-2', 'B2')],
+        })
+        s.discardPile = [card('w4a', 'wild', 'wildReverseDraw4')]
+        s.drawStack = 4
+        s.wrd4ChainCount = 1
+
+        const res = playCard(s, 'p-0', 'w4b')
+
+        expect(res.ok).toBe(true)
+        // Direction flipped (1 → -1); the next player in the NEW direction
+        // (seat 2 in counter-clockwise) faces the +8.
+        expect(s.direction).toBe(-1)
+        expect(s.currentPlayerIndex).toBe(2)
+        expect(s.drawStack).toBe(8)
+        expect(s.wrd4ChainCount).toBe(2)
+        expect(res.events.some(e => e.t === 'PLAY_AGAIN')).toBe(false)
     })
 
     it('«stacking»: after self-targeting WRD4, colored draw4s answer the stack and chain — opponent eats 12', () => {

@@ -85,6 +85,7 @@ export function eliminatePlayer(s: EngineState, playerId: string, ev: EngineEven
     if (s.gameState === 'PLAYING' && hadTurn) {
         s.turnState = 'WAITING_FOR_ACTION'
         s.drawStack = 0
+        s.wrd4ChainCount = 0
         advanceTurn(s, ev)
     }
     return true
@@ -229,9 +230,12 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
     }
 
     // wildReverseDraw4 in 2p: the player who played it faces their own stack
-    // (they can stack out or eat it). handleReverse already flipped direction;
-    // skipping the advance keeps the current player holding drawStack=4.
-    const selfTargets = card.type === 'wildReverseDraw4' && s.players.length === 2
+    // only on an ODD WRD4 chain (direction flipped) — they can stack out or
+    // eat it. handleReverse already flipped direction and counted this play;
+    // an even chain returns the direction, so the opponent faces the draw.
+    const selfTargets = card.type === 'wildReverseDraw4'
+        && s.players.length === 2
+        && (s.wrd4ChainCount ?? 0) % 2 === 1
 
     if (selfTargets) {
         // The turn stays with the current player — report PLAY_AGAIN exactly
@@ -353,12 +357,15 @@ export function playCards(
             }
             break
         case 'wildReverseDraw4':
-            // Reverse parity + summed draw. In 2p the player faces the stack
-            // only on an ODD chain (direction flipped); an even chain returns
-            // the direction, so the opponent faces the draw.
+            // Reverse parity + summed draw. Every WRD4 in the chain flips the
+            // direction; in 2p the player faces the stack only when the TOTAL
+            // chain (this play + any WRD4s already on the pile) holds an ODD
+            // count — an even count returns the direction, so the opponent
+            // faces the draw.
             if (n % 2 === 1) s.direction = s.direction === 1 ? -1 : 1
             s.drawStack += n * 4
-            if (s.players.length === 2 && n % 2 === 1) selfTarget = true
+            s.wrd4ChainCount = (s.wrd4ChainCount ?? 0) + n
+            if (s.players.length === 2 && (s.wrd4ChainCount ?? 0) % 2 === 1) selfTarget = true
             break
         default: {
             // Colored draw cards and plain-number chains: sum the draw, and let
@@ -479,6 +486,12 @@ export function applyCardEffect(s: EngineState, card: Card, ev: EngineEvent[], d
 }
 
 function handleReverse(s: EngineState, card: Card, ev: EngineEvent[]): void {
+    // Every WRD4 flips direction once; count it in the current draw chain so
+    // the 2p caller can apply the parity rule (odd chain → the player who
+    // played it faces the stack, even chain → the opponent does).
+    if (card.type === 'wildReverseDraw4') {
+        s.wrd4ChainCount = (s.wrd4ChainCount ?? 0) + 1
+    }
     const isTwoPlayer = s.players.length === 2
     if (isTwoPlayer) {
         if (card.type === 'reverse') {
@@ -492,7 +505,8 @@ function handleReverse(s: EngineState, card: Card, ev: EngineEvent[]): void {
             s.turnState = 'STACKING_SKIP'
             return
         }
-        // Wild Reverse Draw 4 in 2p: just reverse direction, penalty goes to opponent
+        // Wild Reverse Draw 4 in 2p: just reverse direction — the caller
+        // decides who faces the stack from the chain parity.
         s.direction = s.direction === 1 ? -1 : 1
     } else {
         s.direction = s.direction === 1 ? -1 : 1
@@ -784,6 +798,7 @@ export function resolveDealerWildColor(s: EngineState, color: CardColor): boolea
     if (top?.type === 'wildReverseDraw4') {
         s.direction = s.direction === 1 ? -1 : 1
         s.drawStack += getDrawValue(top)
+        s.wrd4ChainCount = (s.wrd4ChainCount ?? 0) + 1
         if (s.players.length === 2) {
             // House-rule self-target: the dealer faces their own +4.
             s.currentPlayerIndex = s.dealerIndex

@@ -250,6 +250,32 @@ describe('2p wildReverseDraw4 self-target (stack-out window)', () => {
         expect(store.actionInProgress).toBe(false)
         expect(canPlayCard(draw10, store.topCard!, store.currentColor, store.drawStack)).toBe(true)
     })
+
+    it('a second WRD4 on the human\'s own stack turns the +8 on the bot (accumulated parity)', () => {
+        const store = useGameStore()
+        const wrd4a: Card = { id: 'c-w4a', color: 'wild', type: 'wildReverseDraw4' }
+        const wrd4b: Card = { id: 'c-w4b', color: 'wild', type: 'wildReverseDraw4' }
+        const bot = makePlayer('p-1', 'Bot')
+        bot.isBot = true
+        store.players = [makePlayer('p-0', 'You', [wrd4a, wrd4b, red5]), bot]
+        store.gameState = 'PLAYING'
+        store.currentPlayerIndex = 0
+        store.direction = -1
+        store.discardPile = [red5]
+        store.currentColor = 'red'
+        store.turnState = 'WAITING_FOR_ACTION'
+
+        // First WRD4: self-target — the human faces their own +4.
+        store.playerActionPlayCard(wrd4a, 'green')
+        expect(store.currentPlayerIndex).toBe(0)
+        expect(store.drawStack).toBe(4)
+
+        // Second WRD4: even chain — the +8 must land on the bot, not the human.
+        store.playerActionPlayCard(wrd4b, 'green')
+        expect(store.currentPlayerIndex).toBe(1)
+        expect(store.drawStack).toBe(8)
+        expect(store.turnState).toBe('WAITING_FOR_ACTION')
+    })
 })
 
 describe('dealInitialCards generation guard', () => {

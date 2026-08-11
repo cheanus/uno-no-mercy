@@ -110,6 +110,7 @@ export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: 
         // House rule: play proceeds counter-clockwise by default (reverse flips it).
         direction: -1,
         drawStack: 0,
+        wrd4ChainCount: 0,
         currentColor: 'red',
         turnState: 'WAITING_FOR_ACTION',
         gameState: 'PLAYING',
@@ -317,6 +318,7 @@ function resolveDraw(game: GameRecord, userId: string): IntentResult {
     if (s.drawStack > 0) {
         const count = s.drawStack
         s.drawStack = 0
+        s.wrd4ChainCount = 0
         const stats = statsFor(game, userId)
         if (count > stats.biggestStackSurvived) stats.biggestStackSurvived = count
         for (let i = 0; i < count; i++) {

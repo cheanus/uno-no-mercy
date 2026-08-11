@@ -61,6 +61,9 @@ export const useGameStore = defineStore('game', () => {
     const direction = ref<1 | -1>(-1)
 
     const drawStack = ref(0)
+    // WRD4s in the current unresolved draw chain (2p parity rule: odd chain
+    // self-targets, even chain sends the stack to the opponent).
+    const wrd4ChainCount = ref(0)
     // The single biggest stack that landed on anyone this game, and who dealt
     // it. Feeds the shareable kill card. Distinct from playerStats
     // .biggestStackSurvived, which is per-player and has no dealer.
@@ -166,6 +169,7 @@ export const useGameStore = defineStore('game', () => {
         get dealerIndex() { return dealerIndex.value }, set dealerIndex(v) { dealerIndex.value = v },
         get direction() { return direction.value }, set direction(v) { direction.value = v },
         get drawStack() { return drawStack.value }, set drawStack(v) { drawStack.value = v },
+        get wrd4ChainCount() { return wrd4ChainCount.value }, set wrd4ChainCount(v) { wrd4ChainCount.value = v },
         get currentColor() { return currentColor.value }, set currentColor(v) { currentColor.value = v },
         get turnState() { return turnState.value }, set turnState(v) { turnState.value = v },
         get gameState() { return gameState.value }, set gameState(v) { gameState.value = v },
@@ -298,6 +302,7 @@ export const useGameStore = defineStore('game', () => {
         dealerIndex.value = 1
         direction.value = -1
         drawStack.value = 0
+        wrd4ChainCount.value = 0
         biggestKill.value = null
         lastStackerName = null
         turnLog.value = []
@@ -541,6 +546,7 @@ export const useGameStore = defineStore('game', () => {
             }
             lastStackerName = null
             drawStack.value = 0
+            wrd4ChainCount.value = 0
             let drawnCount = 0
             function drawNext() {
                 // If this player got eliminated mid-stack (crossed the mercy

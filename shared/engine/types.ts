@@ -68,6 +68,14 @@ export interface EngineState {
     dealerIndex: number
     direction: 1 | -1
     drawStack: number
+    /**
+     * House rule: how many Wild Reverse Draw 4 cards sit in the current
+     * unresolved draw chain (stack). Each WRD4 flips direction once; in a
+     * 2-player game the player who played one faces their own stack only when
+     * the chain holds an ODD count — an even chain returns the direction, so
+     * the opponent faces the draw. Reset when the stack is eaten.
+     */
+    wrd4ChainCount: number
     currentColor: CardColor
     turnState: TurnState
     gameState: GameState
