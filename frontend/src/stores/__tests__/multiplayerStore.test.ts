@@ -284,7 +284,7 @@ describe('UNO catch windows', () => {
             ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
 
             ws.receive({ t: 'event', seq: 3, ev: { t: 'UNO_WINDOW_OPEN', playerId: 'me', graceMs: 3000 } })
-            expect(mp.lastAction?.text).toBe('你收到最后一张牌了——快喊 UNO！')
+            expect(mp.lastAction?.text).toBe('你收到最后一张牌了——快喊 MERCY！')
             // The view renders a dedicated chip off this flag (the ticker feed
             // can be preempted by the turn banner).
             expect(mp.receiverUnoPrompt).toBe(true)

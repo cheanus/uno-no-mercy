@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { supabase, type UserProfile } from '../lib/supabase'
 import { track } from '../utils/analytics'
-import type { User } from '@supabase/supabase-js'
+import { readOAuthError, urlWithoutOAuthError, type OAuthRedirectError } from '../utils/oauthRedirect'
+import type { OAuthResponse, User } from '@supabase/supabase-js'
 
 export const useAuthStore = defineStore('auth', () => {
     const user = ref<User | null>(null)
@@ -30,9 +31,12 @@ export const useAuthStore = defineStore('auth', () => {
                 accessToken.value = session.access_token
                 // Resume a claim that was pending before a refresh, so its
                 // completion still gets counted when the confirmation lands.
-                if (session.user.is_anonymous && session.user.new_email) hadPendingClaim = true
+                if (session.user.is_anonymous && session.user.new_email) markClaimPending('email')
                 await fetchProfile()
             }
+
+            // After getSession, so the SDK has already had its look at the URL.
+            consumeOAuthError()
 
             // Listen for auth changes
             // IMPORTANT: Per Supabase docs, avoid await inside this callback!
@@ -46,9 +50,10 @@ export const useAuthStore = defineStore('auth', () => {
                 // A pending claim completing = the confirmed session arriving
                 // with is_anonymous off. Analytics-only latch; UI state derives
                 // from the user object itself (claimPending).
-                if (hadPendingClaim && session?.user && session.user.is_anonymous === false) {
-                    hadPendingClaim = false
-                    track('guest_claim_completed', {})
+                const claimMethod = pendingClaimMethod()
+                if (claimMethod && session?.user && session.user.is_anonymous === false) {
+                    clearPendingClaim()
+                    track('guest_claim_completed', { method: claimMethod })
                 }
 
                 // Handle specific events. USER_UPDATED fires on in-place
@@ -224,9 +229,41 @@ export const useAuthStore = defineStore('auth', () => {
     // Derived from the user object (survives refreshes), never latched.
     const claimPending = computed(() => isAnonymous.value && !!user.value?.new_email)
 
-    // Analytics-only: lets the auth listener recognize the confirmed session
-    // that completes a claim started this visit (or resumed after a refresh).
-    let hadPendingClaim = false
+    /**
+     * Which claim is in flight, so the completion event can say how it happened.
+     *
+     * Analytics-only. It records the method because email and Google converge on
+     * the same completion, and without it the two paths are indistinguishable —
+     * which is the one comparison the Google work exists to settle.
+     *
+     * Google needs more than a variable: linking leaves the page entirely, so an
+     * in-memory flag cannot survive the round-trip. The method parks in
+     * sessionStorage (same tab, gone when it closes) and is picked up on return.
+     * Email keeps working off user.new_email, which survives the confirmation
+     * link being opened in a different tab or browser altogether.
+     */
+    type ClaimMethod = 'email' | 'google'
+    const CLAIM_METHOD_KEY = 'om_claim_method'
+    let pendingClaim: ClaimMethod | null = null
+
+    function markClaimPending(method: ClaimMethod) {
+        pendingClaim = method
+        // Only Google crosses a navigation, so only Google needs to persist.
+        if (method !== 'google') return
+        try { sessionStorage.setItem(CLAIM_METHOD_KEY, method) } catch { /* private mode */ }
+    }
+
+    function pendingClaimMethod(): ClaimMethod | null {
+        if (pendingClaim) return pendingClaim
+        try {
+            return sessionStorage.getItem(CLAIM_METHOD_KEY) === 'google' ? 'google' : null
+        } catch { return null }
+    }
+
+    function clearPendingClaim() {
+        pendingClaim = null
+        try { sessionStorage.removeItem(CLAIM_METHOD_KEY) } catch { /* private mode */ }
+    }
 
     /** Convert the guest to a permanent account IN PLACE — same user id, so
      *  the profile row, share code, and every game_results row stay attached.
@@ -244,7 +281,7 @@ export const useAuthStore = defineStore('auth', () => {
             )
             if (updateError) throw updateError
             if (data.user) user.value = data.user // carries new_email → claimPending
-            hadPendingClaim = true
+            markClaimPending('email')
             track('guest_claim_email_sent', {})
             return { success: true, needsConfirmation: true }
         } catch (err: any) {
@@ -252,6 +289,88 @@ export const useAuthStore = defineStore('auth', () => {
             if (exists) track('guest_claim_email_exists', {})
             return { success: false, error: err.message, ...(exists ? { code: 'email_exists' as const } : {}) }
         }
+    }
+
+    /** An OAuth failure read off the URL we were redirected back to. */
+    const oauthError = ref<OAuthRedirectError | null>(null)
+
+    /**
+     * Pick up an OAuth failure from the return trip and clear it from the URL.
+     *
+     * `linkIdentity()` navigates away, so its failures can't be caught at the
+     * call site — the only place a collision shows up is here. Clearing matters
+     * because the params would otherwise re-trigger the error on every refresh.
+     */
+    function consumeOAuthError() {
+        const found = readOAuthError(window.location.search, window.location.hash)
+        if (!found) return
+        oauthError.value = found
+        if (found.code === 'identity_already_exists') track('guest_claim_google_taken', {})
+        // The claim died here. Leaving the marker set would attribute the next
+        // successful Google sign-in in this tab to a claim that never completed.
+        clearPendingClaim()
+        window.history.replaceState({}, '', urlWithoutOAuthError(window.location))
+    }
+
+    function clearOAuthError() {
+        oauthError.value = null
+    }
+
+    /**
+     * Hand the browser to Google. Returns only on failure — success navigates away.
+     *
+     * The SDK owns the navigation, deliberately. Passing skipBrowserRedirect to
+     * take it over ourselves looks harmless and is not: linkIdentity fetches the
+     * provider URL server-side (it hardcodes skip_http_redirect on that request),
+     * so the url it hands back is *Google's*, not Supabase's. Rewriting its origin
+     * produced https://<project>.supabase.co/o/oauth2/v2/auth, which answers
+     * "requested path is invalid".
+     */
+    async function startGoogleRedirect(call: () => Promise<OAuthResponse>) {
+        try {
+            const { error: oauthErr } = await call()
+            if (oauthErr) throw oauthErr
+            return { success: true }
+        } catch (err: any) {
+            error.value = err.message
+            return { success: false, error: err.message }
+        }
+    }
+
+    /**
+     * Convert the guest to a permanent account with a Google identity — the
+     * OAuth twin of claimAccount(). Attaching an identity to the existing user
+     * keeps the same user id, so the profile row, share code and every
+     * game_results row stay attached, and it skips the confirmation email that
+     * loses most of the people who start the email claim.
+     *
+     * Requires "manual linking" enabled on the Supabase project; without it this
+     * fails with manual_linking_disabled.
+     */
+    async function linkGoogleIdentity() {
+        if (!user.value || !isAnonymous.value) {
+            return { success: false, error: 'Not a guest session' }
+        }
+        track('guest_claim_google_started', {})
+        markClaimPending('google')
+        return startGoogleRedirect(() => supabase.auth.linkIdentity({
+            provider: 'google',
+            options: { redirectTo: window.location.origin },
+        }))
+    }
+
+    /**
+     * Google sign-in for a visitor with no guest session to preserve.
+     *
+     * Unlike linkIdentity, this navigates to Supabase's own /authorize, which
+     * answers with a 302 to Google — so it only works while the proxy passes
+     * redirects through instead of following them (supabase-proxy/src/index.ts).
+     */
+    async function signInWithGoogle() {
+        return startGoogleRedirect(() => supabase.auth.signInWithOAuth({
+            provider: 'google',
+            options: { redirectTo: window.location.origin },
+        }))
     }
 
     /** Re-send the claim confirmation to the pending address. */
@@ -333,11 +452,15 @@ export const useAuthStore = defineStore('auth', () => {
         isAnonymous,
         claimPending,
         username,
+        oauthError,
         initialize,
         signUp,
         signIn,
         signInAnonymously,
         claimAccount,
+        linkGoogleIdentity,
+        signInWithGoogle,
+        clearOAuthError,
         resendClaimEmail,
         updateUsername,
         signOut,

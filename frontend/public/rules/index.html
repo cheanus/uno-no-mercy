@@ -11,20 +11,20 @@
     <meta name="description" content="Complete UNO No Mercy rules guide. Every card explained: Draw 6, Draw 10, Skip Everyone, Color Roulette, Wild Reverse Draw 4, hand swap on 7, rotate on 0, and the mercy elimination rule at 25 cards. With draw stacking variations and strategy tips." />
     <meta name="keywords" content="uno no mercy rules, uno no mercy how to play, draw 6 uno, draw 10 uno, color roulette uno, skip everyone uno, uno no mercy cards, mercy rule uno, uno no mercy guide" />
     <meta name="author" content="alii13" />
-    <link rel="canonical" href="https://uno-no-mercy.com/rules" />
+    <link rel="canonical" href="https://open-mercy.com/rules/" />
 
     <!-- Open Graph -->
     <meta property="og:type" content="article" />
-    <meta property="og:url" content="https://uno-no-mercy.com/rules" />
+    <meta property="og:url" content="https://open-mercy.com/rules/" />
     <meta property="og:title" content="UNO No Mercy Rules - Full Guide" />
     <meta property="og:description" content="Every card and rule from UNO No Mercy explained. Draw 6, Draw 10, Color Roulette, mercy elimination, and more." />
-    <meta property="og:image" content="https://uno-no-mercy.com/og-image.png" />
-    <meta property="og:site_name" content="UNO No Mercy" />
+    <meta property="og:image" content="https://open-mercy.com/og-image.png" />
+    <meta property="og:site_name" content="Open Mercy" />
 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="UNO No Mercy Rules - Full Guide" />
     <meta name="twitter:description" content="Every card and rule from UNO No Mercy explained." />
-    <meta name="twitter:image" content="https://uno-no-mercy.com/og-image.png" />
+    <meta name="twitter:image" content="https://open-mercy.com/og-image.png" />
 
     <!-- Structured Data: Article + Breadcrumb -->
     <script type="application/ld+json">
@@ -33,8 +33,8 @@
       "@type": "Article",
       "headline": "UNO No Mercy Rules - Complete Guide",
       "description": "Complete rules guide for UNO No Mercy. Every card type, every special effect, draw stacking variations, and elimination mechanics explained.",
-      "image": "https://uno-no-mercy.com/og-image.png",
-      "url": "https://uno-no-mercy.com/rules",
+      "image": "https://open-mercy.com/og-image.png",
+      "url": "https://open-mercy.com/rules/",
       "author": {
         "@type": "Person",
         "name": "alii13",
@@ -42,13 +42,13 @@
       },
       "publisher": {
         "@type": "Organization",
-        "name": "UNO No Mercy",
+        "name": "Open Mercy",
         "logo": {
           "@type": "ImageObject",
-          "url": "https://uno-no-mercy.com/favicon.svg"
+          "url": "https://open-mercy.com/favicon.svg"
         }
       },
-      "mainEntityOfPage": "https://uno-no-mercy.com/rules"
+      "mainEntityOfPage": "https://open-mercy.com/rules/"
     }
     </script>
     <script type="application/ld+json">
@@ -56,8 +56,8 @@
       "@context": "https://schema.org",
       "@type": "BreadcrumbList",
       "itemListElement": [
-        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://uno-no-mercy.com/" },
-        { "@type": "ListItem", "position": 2, "name": "Rules", "item": "https://uno-no-mercy.com/rules" }
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://open-mercy.com/" },
+        { "@type": "ListItem", "position": 2, "name": "Rules", "item": "https://open-mercy.com/rules/" }
       ]
     }
     </script>
@@ -76,273 +76,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Chakra+Petch:wght@300;400;500;700&display=swap" rel="stylesheet">
 
-    <style>
-      :root {
-        --bg: #0a0a0b;
-        --surface: #18191b;
-        --text: #e6e6e6;
-        --text-dim: #a1a1aa;
-        --text-muted: #6a6a72;
-        --red: #ff2a2a;
-        --red-dim: #801515;
-        --yellow: #ffcc00;
-        --blue: #00f3ff;
-        --green: #00ff66;
-        --border: #2a2a2a;
-        --display-font: 'Black Ops One', cursive;
-        --body-font: 'Chakra Petch', sans-serif;
-        --mono-font: 'Helvetica Neue', 'Segoe UI', Roboto, sans-serif;
-      }
-      * { box-sizing: border-box; margin: 0; padding: 0; }
-      body {
-        background: var(--bg);
-        color: var(--text);
-        font-family: var(--body-font);
-        line-height: 1.7;
-        min-height: 100vh;
-      }
-      .container { max-width: 880px; margin: 0 auto; padding: 0 1.5rem; }
-
-      /* Header — slim, matches the in-app landing top bar pattern */
-      header {
-        padding: 0.75rem 0;
-        border-bottom: 1px solid rgba(255, 204, 0, 0.08);
-        background: linear-gradient(180deg, rgba(10,10,11,0.95), rgba(10,10,11,0.7));
-        backdrop-filter: blur(8px);
-        position: sticky;
-        top: 0;
-        z-index: 50;
-      }
-      .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-      .logo a {
-        display: inline-flex;
-        align-items: baseline;
-        gap: 0.5rem;
-        font-family: var(--display-font);
-        text-decoration: none;
-        color: var(--text);
-        font-size: 1.25rem;
-        letter-spacing: 0.05em;
-      }
-      .logo .accent {
-        color: var(--red);
-        font-size: 0.875rem;
-        letter-spacing: 0.2em;
-        text-shadow: 0 0 12px rgba(255, 42, 42, 0.5);
-      }
-      .header-inner nav a {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
-        color: white;
-        text-decoration: none;
-        font-family: var(--display-font);
-        font-size: 0.875rem;
-        letter-spacing: 0.1em;
-        padding: 0.625rem 1.25rem;
-        background: linear-gradient(145deg, var(--red), var(--red-dim));
-        border: 2px solid var(--red);
-        border-radius: 4px;
-        min-height: 44px;
-        transition: transform 0.18s cubic-bezier(0.33, 1, 0.68, 1),
-                    box-shadow 0.18s cubic-bezier(0.33, 1, 0.68, 1);
-      }
-      .header-inner nav a:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 0 24px rgba(255, 42, 42, 0.4);
-      }
-
-      /* Breadcrumb */
-      .breadcrumb {
-        padding: 1rem 0;
-        font-size: 0.75rem;
-        color: var(--text-muted);
-        letter-spacing: 2px;
-        text-transform: uppercase;
-        font-family: var(--mono-font);
-      }
-      .breadcrumb a { color: var(--text-dim); text-decoration: none; }
-      .breadcrumb a:hover { color: var(--blue); }
-      .breadcrumb .sep { margin: 0 0.5rem; color: var(--text-muted); }
-
-      /* Hero */
-      .hero { padding: 2rem 0 3rem; text-align: center; }
-      h1 {
-        font-family: var(--display-font);
-        font-size: 3rem;
-        line-height: 1.1;
-        margin-bottom: 0.5rem;
-        text-shadow: 0 0 20px rgba(255, 42, 42, 0.3);
-      }
-      h1 .accent { color: var(--red); display: block; font-size: 1.5rem; margin-top: 0.5rem; }
-      .lead {
-        color: var(--text-dim);
-        font-size: 1.1rem;
-        max-width: 600px;
-        margin: 1.5rem auto 0;
-      }
-
-      /* CTA */
-      .cta-row {
-        display: flex;
-        gap: 1rem;
-        justify-content: center;
-        margin: 2rem 0;
-        flex-wrap: wrap;
-      }
-      .btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
-        padding: 0.85rem 1.75rem;
-        font-family: var(--display-font);
-        font-size: 0.9rem;
-        letter-spacing: 2px;
-        text-decoration: none;
-        cursor: pointer;
-        transition: all 0.2s;
-        border: 2px solid transparent;
-      }
-      .btn-primary { background: linear-gradient(145deg, var(--red), var(--red-dim)); color: white; border-color: var(--red); }
-      .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 0 30px rgba(255, 42, 42, 0.4); }
-      .btn-ghost { color: var(--blue); border-color: var(--blue); background: transparent; }
-      .btn-ghost:hover { background: var(--blue); color: black; }
-
-      /* TOC */
-      .toc {
-        background: rgba(0,0,0,0.4);
-        border: 1px solid var(--border);
-        padding: 1.5rem 2rem;
-        margin: 2rem 0 3rem;
-      }
-      .toc-title {
-        font-family: var(--display-font);
-        font-size: 0.85rem;
-        color: var(--yellow);
-        letter-spacing: 3px;
-        margin-bottom: 1rem;
-      }
-      .toc ol { padding-left: 1.5rem; }
-      .toc li { margin-bottom: 0.5rem; }
-      .toc a { color: var(--text-dim); text-decoration: none; transition: color 0.2s; }
-      .toc a:hover { color: var(--blue); }
-
-      /* Sections */
-      section { margin: 3rem 0; scroll-margin-top: 2rem; }
-      h2 {
-        font-family: var(--display-font);
-        font-size: 1.75rem;
-        margin-bottom: 1rem;
-        border-bottom: 2px solid var(--red);
-        padding-bottom: 0.75rem;
-        color: var(--text);
-      }
-      h3 {
-        font-family: var(--display-font);
-        font-size: 1.15rem;
-        margin: 1.75rem 0 0.75rem;
-        color: var(--yellow);
-        letter-spacing: 1px;
-      }
-      p { color: var(--text-dim); margin-bottom: 1rem; }
-      strong { color: var(--text); }
-
-      ul, ol { color: var(--text-dim); margin: 0 0 1rem 1.5rem; }
-      li { margin-bottom: 0.5rem; }
-
-      /* Card table */
-      .card-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin: 1.5rem 0;
-        font-size: 0.95rem;
-      }
-      .card-table th, .card-table td {
-        padding: 0.85rem 1rem;
-        text-align: left;
-        border-bottom: 1px solid var(--border);
-      }
-      .card-table th {
-        background: rgba(0,0,0,0.4);
-        font-family: var(--display-font);
-        letter-spacing: 1px;
-        font-size: 0.8rem;
-        color: var(--yellow);
-      }
-      .card-table tbody tr:hover { background: rgba(0, 243, 255, 0.03); }
-      .card-table td:first-child { color: var(--text); font-weight: 600; min-width: 180px; }
-
-      /* Callouts */
-      .callout {
-        background: rgba(255, 204, 0, 0.05);
-        border-left: 4px solid var(--yellow);
-        padding: 1rem 1.25rem;
-        margin: 1.5rem 0;
-        color: var(--text-dim);
-      }
-      .callout strong { color: var(--yellow); }
-      .callout.danger { background: rgba(255, 42, 42, 0.05); border-left-color: var(--red); }
-      .callout.danger strong { color: var(--red); }
-      .callout.success { background: rgba(0, 255, 100, 0.05); border-left-color: var(--green); }
-      .callout.success strong { color: var(--green); }
-
-      /* FAQ */
-      .faq-item {
-        margin-bottom: 1.25rem;
-        padding-bottom: 1.25rem;
-        border-bottom: 1px solid var(--border);
-      }
-      .faq-item:last-child { border-bottom: none; }
-      .faq-q {
-        font-family: var(--display-font);
-        font-size: 1rem;
-        color: var(--blue);
-        margin-bottom: 0.5rem;
-        letter-spacing: 1px;
-      }
-
-      /* Final CTA */
-      .final-cta {
-        background: rgba(0,0,0,0.5);
-        border: 2px solid var(--red);
-        padding: 3rem 2rem;
-        text-align: center;
-        margin: 4rem 0 2rem;
-      }
-      .final-cta h2 { border: none; padding: 0; margin-bottom: 0.75rem; }
-      .final-cta p { margin-bottom: 1.5rem; }
-
-      /* Footer */
-      footer {
-        background: rgba(0,0,0,0.7);
-        border-top: 1px solid var(--border);
-        padding: 1rem 1.5rem;
-        text-align: center;
-        font-family: var(--mono-font);
-        font-size: 0.75rem;
-        color: var(--text-muted);
-        margin-top: 3rem;
-      }
-      footer a { color: var(--text); font-weight: bold; text-decoration: none; }
-      footer a:hover { color: var(--yellow); }
-
-      @media (max-width: 600px) {
-        h1 { font-size: 2rem; }
-        h1 .accent { font-size: 1.1rem; }
-        h2 { font-size: 1.4rem; }
-        h3 { font-size: 1rem; }
-        .toc { padding: 1rem 1.25rem; }
-        .card-table { font-size: 0.85rem; }
-        .card-table th, .card-table td { padding: 0.6rem 0.5rem; }
-        .card-table td:first-child { min-width: 110px; }
-      }
-    </style>
+    <link rel="stylesheet" href="/rules/guide.css" />
   </head>
   <body>
     <header>
       <div class="container header-inner">
         <div class="logo">
-          <a href="/">UNO<span class="accent">NO MERCY</span></a>
+          <a href="/">OPEN<span class="accent">MERCY</span></a>
         </div>
         <nav>
           <a href="/">PLAY NOW</a>
@@ -365,6 +105,9 @@
         <p class="lead">
           Every card, every special effect, every edge case. The complete rule set for UNO No Mercy - the ruthless expansion that turned every UNO night into a battlefield.
         </p>
+        <div class="callout">
+          UNO&reg; and UNO Show 'Em No Mercy&reg; are trademarks of Mattel, Inc. This is an independent, unofficial rules guide. <a href="/">Open Mercy</a>, our free browser game, is built on this ruleset and is not affiliated with, endorsed by, or associated with Mattel.
+        </div>
         <div class="cta-row">
           <a href="/" class="btn btn-primary">Play Now Free</a>
           <a href="#cards" class="btn btn-ghost">Jump to Cards</a>
@@ -443,6 +186,9 @@
         <p>
           The No Mercy deck includes every classic UNO card plus seven new card types. Here's what each one does.
         </p>
+        <div class="callout">
+          <strong>Deeper dive:</strong> <a href="/rules/cards/">Every card, explained</a> covers all 168 with exact deck counts and the interactions that catch people out.
+        </div>
 
         <h3>Classic UNO Cards</h3>
         <table class="card-table">
@@ -520,6 +266,9 @@
         <p>
           Stacking is the most-debated rule in UNO No Mercy. When a Draw card is played, the next player can sometimes "stack" their own Draw card on top, passing the accumulated penalty to the player after them. Three common rule variants exist:
         </p>
+        <div class="callout">
+          <strong>Deeper dive:</strong> <a href="/rules/stacking/">Can you stack draw cards?</a> covers the full stack-on-stack matrix, worked examples, and the edge cases that start arguments.
+        </div>
 
         <h3>Official Rule (Equal or Higher)</h3>
         <p>
@@ -571,6 +320,9 @@
         <h2>UNO Call &amp; Penalty</h2>
         <p>
           When you play your second-to-last card (going from 2 cards to 1), you must call <strong>"UNO!"</strong> before the next player takes their turn.
+        </p>
+        <p>
+          In our online game, Open Mercy, the call button says <strong>MERCY!</strong> - same rule, same timing.
         </p>
         <p>
           If you forget and the next player catches it, you draw <strong>2 cards</strong> as a penalty.
@@ -640,7 +392,7 @@
 
         <div class="faq-item">
           <div class="faq-q">Can I play UNO No Mercy with a regular UNO deck?</div>
-          <p>You can play the variant rules (mercy, 7-swap, 0-rotate) with a regular deck, but you won't have the special cards (Draw 6, Draw 10, Skip Everyone, etc.). It's a watered-down version.</p>
+          <p>You can play the variant rules (mercy, 7-swap, 0-rotate) with a regular deck, but you won't have the special cards (Draw 6, Draw 10, Skip Everyone, etc.). It's a watered-down version. <a href="/rules/regular-deck/">Full breakdown of what you keep and lose</a>, with workarounds.</p>
         </div>
 
         <div class="faq-item">
@@ -665,7 +417,7 @@
 
         <div class="faq-item">
           <div class="faq-q">Is there an online version?</div>
-          <p>Yes - <a href="/">uno-no-mercy.com</a> is a free browser game with every official rule, real-time multiplayer (2-20 players), and a solo vs AI mode. No download, no login required.</p>
+          <p>Yes - <a href="/">open-mercy.com</a> is a free browser game built on this ruleset, with real-time multiplayer (2-20 players) and a solo vs AI mode. No download, no login required.</p>
         </div>
       </section>
 
@@ -673,7 +425,7 @@
         <h2>Ready to Play?</h2>
         <p>Test these rules in a real game. Free, no download, no login.</p>
         <div class="cta-row">
-          <a href="/" class="btn btn-primary">Play UNO No Mercy Now</a>
+          <a href="/" class="btn btn-primary">Play Open Mercy Now</a>
         </div>
       </div>
     </main>
@@ -682,7 +434,7 @@
       Built by
       <a href="https://github.com/alii13" target="_blank" rel="noopener noreferrer">alii13</a>
       &middot;
-      <a href="/">uno-no-mercy.com</a>
+      <a href="/">open-mercy.com</a>
     </footer>
   </body>
 </html>

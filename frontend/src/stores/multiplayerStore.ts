@@ -368,7 +368,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                             mpStats.value.unoCalls++
                             receiverUnoPrompt.value = false
                         }
-                        shout(`${playerName(ev.playerId)} called UNO`)
+                        shout(`${playerName(ev.playerId)} called MERCY`)
                         catchableTargets.value = catchableTargets.value.filter(x => x.id !== ev.playerId)
                         clearUnoGrace(ev.playerId)
                         break
@@ -386,7 +386,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                                 if (t) t.ready = true
                             }, ev.graceMs))
                             if (ev.playerId === myUserId.value) {
-                                shout('你收到最后一张牌了——快喊 UNO！')
+                                shout('你收到最后一张牌了——快喊 MERCY！')
                                 receiverUnoPrompt.value = true
                             }
                         }
@@ -588,7 +588,9 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         }
     }
 
-    type JoinMethod = 'created' | 'code' | 'link' | 'quick_match' | 'restore'
+    // 'live' is a join from the lobby's live-games entry — kept distinct from
+    // 'quick_match' so we can tell whether showing the room actually converts.
+    type JoinMethod = 'created' | 'code' | 'link' | 'quick_match' | 'restore' | 'live'
 
     function trackJoined(method: JoinMethod) {
         roomJoinedAt = Date.now()
@@ -623,7 +625,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         }
     }
 
-    async function joinGame(code: string, via: 'code' | 'link' = 'code') {
+    async function joinGame(code: string, via: 'code' | 'link' | 'live' = 'code') {
         loading.value = true
         error.value = null
         resetState()

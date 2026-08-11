@@ -3,8 +3,8 @@
     <!-- Top bar — all three CTAs visible from the first pixel, no scroll needed -->
     <header class="top-bar">
       <a class="brand-mark" href="#" @click.prevent>
-        <span class="brand-mark-uno">UNO</span>
-        <span class="brand-mark-nomercy">NO MERCY</span>
+        <span class="brand-mark-uno">OPEN</span>
+        <span class="brand-mark-nomercy">MERCY</span>
       </a>
 
       <div class="top-bar-cta">
@@ -41,11 +41,12 @@
         </div>
       </div>
 
-      <!-- Wordmark — fades in after the explosion -->
-      <div class="hero-wordmark" ref="wordmarkRef">
-        <span class="wm-uno">UNO</span>
+      <!-- Wordmark — fades in after the explosion. It's the page's h1: the
+           boot-screen h1 in index.html is destroyed when Vue mounts, so the
+           rendered landing page had no top-level heading at all. -->
+      <h1 class="hero-wordmark" ref="wordmarkRef">
+        <span class="wm-uno">OPEN</span>
         <span class="wm-row">
-          <span class="wm-no">NO&nbsp;</span>
           <span class="wm-mercy-wrap">
             <span class="wm-mercy">MERCY</span>
             <svg
@@ -59,7 +60,7 @@
             </svg>
           </span>
         </span>
-      </div>
+      </h1>
 
       <p class="hero-tagline" ref="taglineRef">THE RUTHLESS CARD BATTLE</p>
 
@@ -71,7 +72,7 @@
           {{ loading ? 'ENTERING…' : (inviteCode ? 'JOIN THE GAME' : 'PLAY NOW') }}
         </Button>
         <button type="button" class="rules-peek" @click="showRules = true">
-          New to No Mercy? See how it works
+          New to Open Mercy? See how it works
         </button>
         <button type="button" class="rules-peek" @click="navigate({ name: 'leaderboard' })">
           Today's leaderboard &rarr;
@@ -600,6 +601,9 @@ function runHeroChoreography() {
   font-family: var(--font-display);
   line-height: 0.95;
   letter-spacing: 0.04em;
+  /* It's an h1 now — drop the UA margin so the hero layout is unchanged. */
+  margin: 0;
+  font-weight: inherit;
 }
 
 .wm-uno {
@@ -612,10 +616,6 @@ function runHeroChoreography() {
   display: inline-flex;
   align-items: baseline;
   font-size: clamp(2rem, 7vw, 4rem);
-}
-
-.wm-no {
-  color: var(--text-primary);
 }
 
 .wm-mercy-wrap {

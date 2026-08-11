@@ -6,6 +6,7 @@
 
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { nextTick } from 'vue'
 
 vi.mock('../../lib/supabase', () => ({
     supabase: {
@@ -20,6 +21,9 @@ vi.mock('../../composables/useSoundEffects', () => ({
     soundEffects: new Proxy({}, { get: () => () => undefined }),
 }))
 
+const { track } = vi.hoisted(() => ({ track: vi.fn() }))
+vi.mock('../../utils/analytics', () => ({ track, trackScreen: vi.fn() }))
+
 import { useGameStore } from '../gameStore'
 import { canPlayCard } from '../../utils/gameRules'
 import type { Card, Player } from '../../types/card'
@@ -32,6 +36,7 @@ const red5: Card = { id: 'c-red-5', color: 'red', type: 'number', value: 5 }
 
 beforeEach(() => {
     setActivePinia(createPinia())
+    track.mockClear()
 })
 
 afterEach(() => {
@@ -273,7 +278,7 @@ describe('daily challenge seeding', () => {
     function deckIds(seed?: string): string[] {
         setActivePinia(createPinia())
         const store = useGameStore()
-        store.initializeGame(['You', 'Terminator'], seed ? { dailySeed: seed } : undefined)
+        store.initializeGame(['You', 'Terminator'], undefined, seed ? { dailySeed: seed } : undefined)
         return store.deck.map(c => c.id)
     }
 
@@ -287,5 +292,221 @@ describe('daily challenge seeding', () => {
 
     it('unseeded games stay random', () => {
         expect(deckIds()).not.toEqual(deckIds())
+    })
+})
+
+describe('kill card capture', () => {
+    const draw2: Card = { id: 'c-d2', color: 'red', type: 'draw2' }
+    const draw4: Card = { id: 'c-d4', color: 'wild', type: 'draw4' }
+
+    function twoSeats(hand: Card[]) {
+        const store = useGameStore()
+        const bot = makePlayer('p-1', 'Vera')
+        bot.isBot = true
+        store.players = [makePlayer('p-0', 'shekh', hand), bot]
+        store.gameState = 'PLAYING'
+        store.currentPlayerIndex = 0
+        store.discardPile = [red5]
+        store.currentColor = 'red'
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.deck = Array.from({ length: 30 }, (_, i) => ({
+            id: `deck-${i}`, color: 'blue', type: 'number', value: (i % 9) + 1,
+        })) as Card[]
+        return store
+    }
+
+    it('records who dealt the stack and who ate it', () => {
+        vi.useFakeTimers()
+        const store = twoSeats([draw2, red5])
+
+        store.playCard('p-0', draw2)
+        store.drawCardsForCurrentPlayer()
+
+        expect(store.biggestKill).toEqual({ dealer: 'shekh', victim: 'Vera', amount: 2 })
+    })
+
+    it('credits the last stacker in a chain, not the one who opened it', () => {
+        vi.useFakeTimers()
+        const store = twoSeats([draw2, red5])
+        store.players[1]!.hand = [draw4, red5]
+
+        store.playCard('p-0', draw2)
+        store.playCard('p-1', draw4, 'red')
+        store.drawCardsForCurrentPlayer()
+
+        expect(store.biggestKill?.dealer).toBe('Vera')
+        expect(store.biggestKill?.amount).toBe(6)
+    })
+
+    it('keeps the biggest stack of the game, not the most recent', () => {
+        vi.useFakeTimers()
+        const store = twoSeats([draw2, red5])
+        store.players[1]!.hand = [draw4, red5]
+
+        store.playCard('p-0', draw2)
+        store.playCard('p-1', draw4, 'red')
+        store.drawCardsForCurrentPlayer()
+        const big = store.biggestKill?.amount
+
+        store.currentPlayerIndex = 0
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.players[0]!.hand = [{ ...draw2, id: 'c-d2b' }]
+        store.playCard('p-0', { ...draw2, id: 'c-d2b' })
+        store.drawCardsForCurrentPlayer()
+
+        expect(store.biggestKill?.amount).toBe(big)
+    })
+
+    it('starts each game with no kill on record', () => {
+        vi.useFakeTimers()
+        const store = twoSeats([draw2, red5])
+        store.playCard('p-0', draw2)
+        store.drawCardsForCurrentPlayer()
+        expect(store.biggestKill).not.toBeNull()
+
+        store.initializeGame(['shekh', 'Vera'])
+        expect(store.biggestKill).toBeNull()
+    })
+})
+
+describe('daily turn log', () => {
+    const draw2: Card = { id: 'c-d2', color: 'red', type: 'draw2' }
+
+    function seat(hand: Card[]) {
+        const store = useGameStore()
+        const bot = makePlayer('p-1', 'Terminator')
+        bot.isBot = true
+        store.players = [makePlayer('p-0', 'You', hand), bot]
+        store.gameState = 'PLAYING'
+        store.currentPlayerIndex = 0
+        store.discardPile = [red5]
+        store.currentColor = 'red'
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.deck = Array.from({ length: 30 }, (_, i) => ({
+            id: `deck-${i}`, color: 'blue', type: 'number', value: (i % 9) + 1,
+        })) as Card[]
+        return store
+    }
+
+    it('records a play for the human but not for the bot', () => {
+        vi.useFakeTimers()
+        const store = seat([red5, draw2])
+        store.playCard('p-0', red5)
+        store.players[1]!.hand = [{ id: 'b-1', color: 'red', type: 'number', value: 3 }]
+        store.playCard('p-1', store.players[1]!.hand[0]!)
+        expect(store.turnLog).toEqual(['p'])
+    })
+
+    it('distinguishes a plain draw from eating a stack', () => {
+        vi.useFakeTimers()
+        const store = seat([red5])
+        store.drawCardsForCurrentPlayer()
+        expect(store.turnLog).toEqual(['d'])
+
+        store.currentPlayerIndex = 0
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.drawStack = 6
+        store.drawCardsForCurrentPlayer()
+        expect(store.turnLog).toEqual(['d', 'x'])
+    })
+
+    it('starts empty on a new game', () => {
+        vi.useFakeTimers()
+        const store = seat([red5])
+        store.drawCardsForCurrentPlayer()
+        expect(store.turnLog.length).toBeGreaterThan(0)
+        store.initializeGame(['You', 'Terminator'])
+        expect(store.turnLog).toEqual([])
+    })
+})
+
+describe('bot personalities', () => {
+    it('gives each bot seat a profile', () => {
+        const store = useGameStore()
+        store.initializeGame(['You', 'A', 'B'], 'official', { botIds: ['vera', 'kobra'] })
+        const ids = store.players.filter(p => p.isBot).map(p => store.botProfiles[p.id]?.id)
+        expect(ids).toEqual(['vera', 'kobra'])
+    })
+
+    it('forces the daily opponent no matter what the caller asks for', () => {
+        // Everyone in the world must face the same bot on the same deal, so
+        // unlock state must not be able to reach into the daily.
+        const store = useGameStore()
+        store.initializeGame(['You', 'X'], 'official', { dailySeed: '2026-08-09', botIds: ['scrap'] })
+        const bot = store.players.find(p => p.isBot)!
+        expect(store.botProfiles[bot.id]?.id).toBe('terminator')
+    })
+
+    it('falls back to the first rung for an unknown bot id', () => {
+        const store = useGameStore()
+        store.initializeGame(['You', 'X'], 'official', { botIds: ['does-not-exist'] })
+        const bot = store.players.find(p => p.isBot)!
+        expect(store.botProfiles[bot.id]?.id).toBe('scrap')
+    })
+
+    it('clears profiles from the previous game on rematch', () => {
+        const store = useGameStore()
+        store.initializeGame(['You', 'A', 'B'], 'official', { botIds: ['vera', 'kobra'] })
+        store.initializeGame(['You', 'A'], 'official', { botIds: ['rook'] })
+        expect(Object.keys(store.botProfiles)).toHaveLength(1)
+    })
+})
+
+/**
+ * The daily and the ladder were entirely uninstrumented, so both retention
+ * features shipped blind. These pin the events to the real finish path rather
+ * than to a hand-built board, so a refactor that moves the watcher cannot
+ * quietly stop reporting.
+ *
+ * The awaits matter: the finish block lives in a Vue watcher, which flushes on
+ * the next tick, so asserting straight after playCard sees nothing at all.
+ */
+describe('daily and ladder analytics', () => {
+    const red7: Card = { id: 'c-red-7', color: 'red', type: 'number', value: 7 }
+
+    /** Put the human initializeGame actually created on turn, one card from winning. */
+    async function winAsHuman(store: ReturnType<typeof useGameStore>) {
+        const human = store.players.find(p => !p.isBot)!
+        human.hand = [red7]
+        store.discardPile = [red5]
+        store.currentColor = 'red'
+        store.currentPlayerIndex = store.players.indexOf(human)
+        store.gameState = 'PLAYING'
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.playCard(human.id, red7)
+        await nextTick()
+        return human
+    }
+
+    it('reports a finished daily with its outcome', async () => {
+        vi.useFakeTimers()
+        const store = useGameStore()
+        store.initializeGame(['You', 'Terminator'], 'official', { dailySeed: '2026-08-10' })
+
+        const human = await winAsHuman(store)
+
+        expect(store.winnerId).toBe(human.id)
+        expect(track).toHaveBeenCalledWith('daily_finished', expect.objectContaining({ result: 'won' }))
+    })
+
+    it('credits no ladder rung for the daily, which pins its own opponent', async () => {
+        vi.useFakeTimers()
+        const store = useGameStore()
+        store.initializeGame(['You', 'Terminator'], 'official', { dailySeed: '2026-08-10' })
+
+        await winAsHuman(store)
+
+        expect(track).not.toHaveBeenCalledWith('bot_defeated', expect.anything())
+    })
+
+    it('credits the rung actually beaten in a practice game', async () => {
+        vi.useFakeTimers()
+        const store = useGameStore()
+        store.initializeGame(['You', 'Scrap'], 'official', { botIds: ['scrap'] })
+
+        await winAsHuman(store)
+
+        expect(track).toHaveBeenCalledWith('bot_defeated', { bot_id: 'scrap', rung: 1 })
+        expect(track).not.toHaveBeenCalledWith('daily_finished', expect.anything())
     })
 })

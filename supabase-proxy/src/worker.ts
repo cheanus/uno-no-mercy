@@ -31,7 +31,7 @@ function getCorsHeaders(request: Request): Record<string, string> {
   // header), never cookies, so we do NOT send Allow-Credentials — that removes
   // the credentialed-cross-origin grant a reflected wildcard would otherwise
   // hand to any *.pages.dev site.
-  const isAllowed = ALLOWED_ORIGINS.includes(origin) || origin === 'https://uno-no-mercy.com' || origin === 'https://www.uno-no-mercy.com' || origin.endsWith('.pages.dev')
+  const isAllowed = ALLOWED_ORIGINS.includes(origin) || origin === 'https://uno-no-mercy.com' || origin === 'https://www.uno-no-mercy.com' || origin === 'https://open-mercy.com' || origin === 'https://www.open-mercy.com' || origin.endsWith('.pages.dev')
 
   return {
     'Access-Control-Allow-Origin': isAllowed ? origin : ALLOWED_ORIGINS[0]!,
@@ -106,11 +106,17 @@ export default {
     proxyHeaders.set('Host', supabaseHost)
 
     try {
+      // 'manual', not 'follow'. Following a redirect here means the worker fetches
+      // the destination itself and returns ITS body from this origin. For OAuth
+      // that is fatal: /auth/v1/authorize answers 302 to accounts.google.com, so a
+      // top-level navigation would render Google's sign-in page on the worker's
+      // origin, where a login can never complete. Passing the 302 straight back
+      // lets the browser follow it to Google.
       const response = await fetch(targetUrl.toString(), {
         method: request.method,
         headers: proxyHeaders,
         body: request.body,
-        redirect: 'follow',
+        redirect: 'manual',
       })
 
       // Build response with CORS headers

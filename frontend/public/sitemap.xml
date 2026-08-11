@@ -1,13 +1,41 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- URLs must match the canonical form exactly. /rules previously 308-redirected
+     to /rules/, so listing the unslashed form sent crawlers through a redirect
+     into a page whose canonical pointed back at the redirecting URL. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://uno-no-mercy.com/</loc>
+    <loc>https://open-mercy.com/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://uno-no-mercy.com/rules</loc>
+    <loc>https://open-mercy.com/rules/</loc>
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://open-mercy.com/rules/stacking/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://open-mercy.com/rules/cards/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://open-mercy.com/rules/regular-deck/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://open-mercy.com/leaderboard</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://open-mercy.com/privacy/</loc>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
   </url>
 </urlset>

@@ -3,8 +3,8 @@
     <!-- Loading state -->
     <div v-if="authStore.loading" class="loading-screen" role="status" aria-label="Loading">
       <h1 class="loading-brand">
-        <span class="loading-uno">UNO</span>
-        <span class="loading-nomercy">NO MERCY</span>
+        <span class="loading-uno">OPEN</span>
+        <span class="loading-nomercy">MERCY</span>
       </h1>
       <div class="loading-dot" aria-hidden="true"></div>
       <p class="loading-text">INITIALIZING</p>
@@ -15,8 +15,8 @@
       <div class="reset-container">
         <div class="reset-card">
           <h1 class="reset-brand">
-            <span class="reset-uno">UNO</span>
-            <span class="reset-nomercy">NO MERCY</span>
+            <span class="reset-uno">OPEN</span>
+            <span class="reset-nomercy">MERCY</span>
           </h1>
           <p class="reset-tagline">SET A NEW PASSWORD</p>
 
@@ -84,6 +84,14 @@
       @dashboard="showDashboard = true; navigate({ name: 'home' })"
     />
 
+    <!-- Shared kill card (/k/<code>) — the screen someone lands on after
+         clicking a link whose preview promised them a specific brag. Works
+         signed out; the read goes through a definer granted to anon. -->
+    <KillCardPage
+      v-else-if="currentRoute.name === 'kill' && !inMpMatch"
+      :code="currentRoute.code"
+    />
+
     <!-- Not authenticated -->
     <template v-else-if="!authStore.isAuthenticated">
       <AuthView v-if="showAuthView" @back="showAuthView = false" :initial-mode="authMode" />
@@ -143,8 +151,10 @@
 import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { track, trackScreen } from './utils/analytics'
 import { localDateString } from './utils/seededRng'
+import { nextBot } from './utils/botLadder'
 import { adoptProfileEquip, applyEquipped } from './utils/cosmetics'
 import { currentRoute, navigate } from './utils/routes'
+import KillCardPage from './components/KillCardPage.vue'
 import { syncCountryToProfile } from './utils/country'
 import LandingPage from './components/LandingPage.vue'
 import AuthView from './components/AuthView.vue'
@@ -193,6 +203,7 @@ const currentScreen = computed(() => {
   if (localGameStore.gameState !== 'LOBBY') return 'sp_game'
   if (currentRoute.value.name === 'leaderboard' && !inMpMatch.value) return 'leaderboard'
   if (currentRoute.value.name === 'profile' && !inMpMatch.value) return 'profile'
+  if (currentRoute.value.name === 'kill' && !inMpMatch.value) return 'kill_card'
   if (!authStore.isAuthenticated) return showAuthView.value ? 'auth' : 'landing'
   if (inMpMatch.value) return 'mp_game'
   if (showAuthView.value) return 'claim_account'
@@ -227,6 +238,14 @@ onMounted(async () => {
   authSubscription = data.subscription
 
   await authStore.initialize()
+
+  // A failed Google link redirects back to the home path, where nothing would
+  // explain why. Reopen the claim screen so the reason is visible and the
+  // sign-in-instead route is one tap away.
+  if (authStore.oauthError) {
+    authMode.value = 'claim'
+    showAuthView.value = true
+  }
 
   // Reconnect: if we were in an in-progress game when the tab reloaded/dropped,
   // re-enter it instead of stranding the player in the lobby.
@@ -314,14 +333,17 @@ function retryGuestSignin() {
   void attemptGuestSignin(lastGuestNickname)
 }
 
-function startLocalGame() {
-  localGameStore.initializeGame(['You', 'Terminator'])
+function startLocalGame(mode?: 'official' | 'house' | 'casual') {
+  // Solo faces the next unbeaten rung, so the practice mode has somewhere to go.
+  const opponent = nextBot()
+  localGameStore.initializeGame(['You', opponent.name], mode, { botIds: [opponent.id] })
 }
 
 // The daily challenge: official rules, date-seeded so the whole world gets
 // the same deal today.
 function startDailyGame() {
-  localGameStore.initializeGame(['You', 'Terminator'], { dailySeed: localDateString() })
+  track('daily_started', {})
+  localGameStore.initializeGame(['You', 'Terminator'], 'official', { dailySeed: localDateString() })
 }
 </script>
 

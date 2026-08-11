@@ -114,10 +114,10 @@
            its own chip next to the UNO button. -->
       <Transition name="catch-pop">
         <div v-if="mpStore.receiverUnoPrompt" class="receiver-uno-chip">
-          你收到最后一张牌了——快喊 UNO！
+          你收到最后一张牌了——快喊 MERCY！
         </div>
       </Transition>
-      <!-- Catch an opponent who forgot to call UNO (up to two windows: an
+      <!-- Catch an opponent who forgot to call MERCY (up to two windows: an
            initiator who forgot + a receiver whose grace has elapsed). -->
       <Transition name="catch-pop">
         <div v-if="caughtTargets.length" class="catch-stack">
@@ -127,7 +127,7 @@
             class="catch-btn"
             @click="mpStore.catchPlayer(t.id)"
           >
-            CAUGHT! {{ t.target.name }} forgot UNO
+            CAUGHT! {{ t.target.name }} forgot MERCY
           </button>
         </div>
       </Transition>

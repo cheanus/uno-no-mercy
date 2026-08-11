@@ -3,9 +3,15 @@ import { ref, computed, watch } from 'vue'
 import type { Card, Player, GameState, TurnState, CardColor } from '../types/card'
 import * as engine from '@engine'
 import type { EngineEvent, EngineState } from '@engine'
-import { canPlayCard, getDrawValue, getWildCardColor, generateFullDeck, shuffleDeck } from '@engine'
+import { canPlayCard, getDrawValue, generateFullDeck, shuffleDeck } from '@engine'
+import {
+    BOT_LADDER, botById, dailyBot, chooseCard, chooseSwapTarget, chooseWildColor, willCatchMercy,
+    type BotProfile,
+} from '@engine/bot'
 import { seededRng } from '../utils/seededRng'
 import { markDailyDone } from '../utils/dailyChallenge'
+import { recordBotWin } from '../utils/botLadder'
+import type { StackingMode } from '@engine'
 import { soundEffects } from '../composables/useSoundEffects'
 import { supabase } from '../lib/supabase'
 import { track } from '../utils/analytics'
@@ -55,6 +61,16 @@ export const useGameStore = defineStore('game', () => {
     const direction = ref<1 | -1>(-1)
 
     const drawStack = ref(0)
+    // The single biggest stack that landed on anyone this game, and who dealt
+    // it. Feeds the shareable kill card. Distinct from playerStats
+    // .biggestStackSurvived, which is per-player and has no dealer.
+    const biggestKill = ref<{ dealer: string; victim: string; amount: number } | null>(null)
+    // Who last added to the live draw stack. In a stacked chain the dealer is
+    // whoever played last before it landed, not whoever started it.
+    let lastStackerName: string | null = null
+    // One character per human turn: played / drew / ate a stack. Drives the
+    // daily's share grid, and is the substrate a replay would need later.
+    const turnLog = ref<string[]>([])
     const currentColor = ref<CardColor>('red')
 
     // For Roulette logic
@@ -168,7 +184,7 @@ export const useGameStore = defineStore('game', () => {
     function handleAtOne(playerId: string) {
         const p = players.value.find(x => x.id === playerId)
         if (!p) return
-        if (p.isBot && hostRng() > 0.3) {
+        if (p.isBot && willCatchMercy(profileFor(p), hostRng)) {
             callUno(p.id)
         } else {
             openCatchWindow(p)
@@ -233,8 +249,19 @@ export const useGameStore = defineStore('game', () => {
     // identically for every player in the world on the same day.
     let hostRng: () => number = Math.random
     let dailyDate: string | null = null
+    /** Personality per bot seat, keyed by player id. */
+    const botProfiles = ref<Record<string, BotProfile>>({})
+    function profileFor(p: Player): BotProfile {
+        return botProfiles.value[p.id] ?? BOT_LADDER[0]!
+    }
 
-    function initializeGame(playerNames: string[], opts?: { dailySeed?: string }) {
+    function initializeGame(
+        playerNames: string[],
+        // 村规 v2: single official stacking — the mode param is kept for
+        // upstream call-site compatibility but never selects another mode.
+        _mode?: StackingMode,
+        opts?: { dailySeed?: string; botIds?: string[] },
+    ) {
         dailyDate = opts?.dailySeed ?? null
         hostRng = dailyDate ? seededRng(`uno-daily-${dailyDate}`) : Math.random
         dealGeneration++
@@ -249,6 +276,14 @@ export const useGameStore = defineStore('game', () => {
             isBot: index > 0,
             score: 0
         }))
+        // The daily forces its opponent rather than accepting one, so no
+        // caller — and no unlock state — can change who the world plays.
+        botProfiles.value = Object.fromEntries(
+            players.value.filter(p => p.isBot).map((p, i) => [
+                p.id,
+                dailyDate ? dailyBot() : botById(opts?.botIds?.[i] ?? BOT_LADDER[0]!.id),
+            ]),
+        )
 
         const rawDeck = generateFullDeck()
         deck.value = shuffleDeck(rawDeck, hostRng)
@@ -263,6 +298,9 @@ export const useGameStore = defineStore('game', () => {
         dealerIndex.value = 1
         direction.value = -1
         drawStack.value = 0
+        biggestKill.value = null
+        lastStackerName = null
+        turnLog.value = []
         gameState.value = 'PLAYING'
         winnerId.value = null
         turnState.value = 'DEALING'
@@ -437,6 +475,12 @@ export const useGameStore = defineStore('game', () => {
         const res = engine.playCard(engineState, playerId, card.id, { selectedColor, rng: hostRng, discardAllDump })
         if (!res.ok) return
 
+        // Roulette carries no draw value, so it never makes anyone the dealer.
+        if (getDrawValue(card) > 0 && card.type !== 'wildColorRoulette') {
+            lastStackerName = player.name
+        }
+        if (!player.isBot) turnLog.value.push('p')
+
         // Apply events before setting lastPlay: its watcher is flush:'sync'
         // (GameView throw animation), so an exception there would unwind this
         // function — the action guard and UNO policy must already be settled.
@@ -478,6 +522,8 @@ export const useGameStore = defineStore('game', () => {
         if (!p) return
         actionInProgress.value = true
 
+        if (!p.isBot) turnLog.value.push(drawStack.value > 0 ? 'x' : 'd')
+
         if (drawStack.value > 0) {
             // Stacking Penalty Draw
             const cardsToDraw = drawStack.value
@@ -488,6 +534,12 @@ export const useGameStore = defineStore('game', () => {
                     ps.biggestStackSurvived = cardsToDraw
                 }
             }
+            // A reverse can bounce a stack back onto its own stacker in a
+            // two-player game; "X stacked +8 on X" is not a brag.
+            if (lastStackerName && lastStackerName !== p.name && cardsToDraw > (biggestKill.value?.amount ?? 0)) {
+                biggestKill.value = { dealer: lastStackerName, victim: p.name, amount: cardsToDraw }
+            }
+            lastStackerName = null
             drawStack.value = 0
             let drawnCount = 0
             function drawNext() {
@@ -722,25 +774,13 @@ export const useGameStore = defineStore('game', () => {
             canPlayCard(c, top, currentColor.value, drawStack.value)
         )
 
-        if (playableCards.length > 0) {
-            let cardToPlay: Card
-            if (drawStack.value > 0) {
-                cardToPlay = playableCards[0]!
-            } else {
-                const specialCards = playableCards.filter(c =>
-                    c.type !== 'number' && c.type !== 'discardAll'
-                )
-                if (specialCards.length > 0) {
-                    cardToPlay = specialCards[Math.floor(hostRng() * specialCards.length)]!
-                } else {
-                    cardToPlay = playableCards[Math.floor(hostRng() * playableCards.length)]!
-                }
-            }
-
-            let colorToPick: CardColor | undefined
-            if (cardToPlay.color === 'wild') {
-                colorToPick = chooseBotColor(bot)
-            }
+        const cardToPlay = chooseCard(
+            { playable: playableCards, drawStack: drawStack.value, opponents: [] },
+            profileFor(bot),
+            hostRng,
+        )
+        if (cardToPlay) {
+            const colorToPick = cardToPlay.color === 'wild' ? chooseBotColor(bot) : undefined
             playerActionPlayCard(cardToPlay, colorToPick)
         } else {
             drawCardsForCurrentPlayer()
@@ -748,20 +788,19 @@ export const useGameStore = defineStore('game', () => {
     }
 
     function chooseBotColor(bot: Player): CardColor {
-        return getWildCardColor(bot.hand, hostRng)
+        return chooseWildColor(bot.hand, profileFor(bot), hostRng)
     }
 
     function executeBotSwap() {
         if (!currentPlayer.value?.isBot || turnState.value !== 'CHOOSING_PLAYER_TO_SWAP') return
-        const otherPlayers = players.value.filter(p =>
-            p.id !== currentPlayer.value?.id && !p.isEliminated
+        const bot = currentPlayer.value
+        const otherPlayers = players.value.filter(p => p.id !== bot?.id && !p.isEliminated)
+        const target = bot && chooseSwapTarget(
+            { playable: [], drawStack: 0, opponents: otherPlayers },
+            profileFor(bot),
+            hostRng,
         )
-        if (otherPlayers.length > 0) {
-            const target = otherPlayers[Math.floor(hostRng() * otherPlayers.length)]
-            if (target) {
-                swapHands(target.id)
-            }
-        }
+        if (target) swapHands(target.id)
     }
 
     watch([currentPlayerIndex, gameState, turnState, topCard], () => {
@@ -803,13 +842,39 @@ export const useGameStore = defineStore('game', () => {
                 result: human && winnerId.value === human.id ? 'won' : 'lost',
                 duration_seconds: spStartedAt ? Math.round((Date.now() - spStartedAt) / 1000) : undefined,
             })
+            // Ladder progress is solo-only and never from the daily: the daily
+            // pins its own opponent, so clearing it would otherwise unlock the
+            // hardest rung without ever facing the ones below it.
+            if (!dailyDate && human && winnerId.value === human.id) {
+                const beaten = players.value.find(pl => pl.isBot)
+                if (beaten) {
+                    const prof = botProfiles.value[beaten.id]
+                    if (prof) {
+                        recordBotWin(prof.id)
+                        // Rung, not just id: the drop-off per rung is what says
+                        // whether the ladder pulls people back or stalls them.
+                        track('bot_defeated', {
+                            bot_id: prof.id,
+                            rung: BOT_LADDER.findIndex(b => b.id === prof.id) + 1,
+                        })
+                    }
+                }
+            }
             if (dailyDate) {
                 const humanStats = human ? playerStats.value[human.id] : null
+                const dailyResult = human && winnerId.value === human.id
+                    ? 'won'
+                    : (human?.isEliminated ? 'eliminated' : 'lost')
+                const dailyTurns = humanStats ? humanStats.cardsPlayedTotal + humanStats.drawsTaken : 0
                 markDailyDone({
                     date: dailyDate,
-                    result: human && winnerId.value === human.id ? 'won' : (human?.isEliminated ? 'eliminated' : 'lost'),
-                    turns: humanStats ? humanStats.cardsPlayedTotal + humanStats.drawsTaken : 0,
+                    result: dailyResult,
+                    turns: dailyTurns,
+                    log: turnLog.value.join(''),
                 })
+                // Separate from sp_game_finished, which cannot distinguish the
+                // daily from a practice game, and cannot see 'eliminated' at all.
+                track('daily_finished', { result: dailyResult, turns: dailyTurns })
             }
             logGameResults()
         }
@@ -862,6 +927,9 @@ export const useGameStore = defineStore('game', () => {
         currentPlayerIndex,
         direction,
         drawStack,
+        biggestKill,
+        botProfiles,
+        turnLog,
         currentColor,
         winnerId,
         skipStack,

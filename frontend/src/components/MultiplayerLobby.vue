@@ -3,8 +3,8 @@
     <!-- Top bar — slim, brand left, identity + auth controls right. No scan-line. -->
     <header class="lobby-top-bar">
       <a class="brand-mark" href="#" @click.prevent>
-        <span class="brand-mark-uno">UNO</span>
-        <span class="brand-mark-nomercy">NO MERCY</span>
+        <span class="brand-mark-uno">OPEN</span>
+        <span class="brand-mark-nomercy">MERCY</span>
       </a>
 
       <div class="top-bar-cta">
@@ -19,26 +19,34 @@
           @keyup.esc="editingName = false"
           @blur="saveName"
         />
-        <!-- Renamable for guests AND account users — stats stay reachable via
-             the MY STATS link below. -->
-        <button
-          v-else
-          class="username-chip username-chip-editable"
-          title="Tap to rename"
-          @click="startEditName('bar')"
-        >
-          {{ authStore.username }}
-          <Pencil class="chip-edit-icon" :stroke-width="2" aria-hidden="true" />
-        </button>
+        <!-- One account surface for guests and signed-in users alike: the name
+             is the control, and everything about "you" hangs off it. Stats used
+             to need its own header slot; nesting it here costs no width, which
+             matters most on a phone. -->
+        <div v-else class="account" ref="accountRef">
+          <button
+            class="username-chip username-chip-editable"
+            aria-haspopup="menu"
+            :aria-expanded="accountOpen"
+            @click="accountOpen = !accountOpen"
+          >
+            {{ authStore.username }}
+            <ChevronDown class="chip-edit-icon" :stroke-width="2" aria-hidden="true" />
+          </button>
+          <div v-if="accountOpen" class="account-menu" role="menu">
+            <button class="account-item" role="menuitem" @click="viewProfile">View profile</button>
+            <button class="account-item" role="menuitem" @click="editNameFromMenu">Edit name</button>
+            <button class="account-item account-item--out" role="menuitem" @click="signOutFromMenu">Sign out</button>
+          </div>
+        </div>
+        <!-- Stays in the bar rather than the menu: it is the conversion CTA,
+             and a guest who never opens the menu should still see it. -->
         <button
           v-if="authStore.isAnonymous"
           class="text-link upgrade-link"
           @click="upgradeAccount"
         >
-          {{ authStore.claimPending ? 'CONFIRM YOUR EMAIL' : 'CREATE ACCOUNT' }}
-        </button>
-        <button class="text-link" @click="requestSignOut">
-          SIGN OUT
+          {{ authStore.claimPending ? 'CONFIRM YOUR EMAIL' : 'CLAIM ACCOUNT' }}
         </button>
       </div>
     </header>
@@ -92,10 +100,35 @@
               PLAY
             </Button>
           </template>
-          <p v-else class="daily-desc daily-result">
-            {{ dailyRecord.result === 'won' ? `Cleared in ${dailyRecord.turns} turns` : dailyRecord.result === 'eliminated' ? 'Mercy got you today' : 'Lost today' }}
-            — new deal tomorrow.
-          </p>
+          <template v-else>
+            <p class="daily-desc daily-result">
+              {{ dailyRecord.result === 'won' ? `Cleared in ${dailyRecord.turns} turns` : dailyRecord.result === 'eliminated' ? 'Mercy got you today' : 'Lost today' }}
+              <span v-if="dailyPercentile">- top {{ dailyPercentile }}% today.</span>
+              <span v-else>- new deal tomorrow.</span>
+            </p>
+
+            <!-- The run, drawn. Absent when the record came from the server:
+                 the turn log only ever lived on the device that played. -->
+            <div v-if="dailyCells.length" class="daily-run" aria-hidden="true">
+              <span
+                v-for="(cell, i) in dailyCells"
+                :key="i"
+                class="run-cell"
+                :class="`run-cell--${cell}`"
+              />
+            </div>
+            <p v-else class="daily-elsewhere">Played on another device — the run isn't stored here.</p>
+
+            <div v-if="dailyCells.length" class="daily-legend">
+              <span class="legend-item"><Check :size="13" :stroke-width="2.5" /> played</span>
+              <span class="legend-item"><Minus :size="13" :stroke-width="2.5" /> drew</span>
+              <span class="legend-item"><Skull :size="13" :stroke-width="2.5" /> stacked on</span>
+            </div>
+
+            <Button variant="ghost" size="sm" block :disabled="sharingDaily" @click="onShareDaily">
+              {{ dailyShareLabel }}
+            </Button>
+          </template>
         </div>
 
         <!-- Feature-detected the same way the leaderboard link always was:
@@ -155,6 +188,22 @@
         <!-- Other ways in: icon-led list rows, one identity color per mode -->
         <div class="mode-list" role="group" aria-label="Other ways to play">
           <span class="mode-overline">Or jump in</span>
+          <!-- Only rendered when a public room with a free seat actually
+               exists. An empty "live games" row advertises that nobody is
+               playing, which is worse than no row at all. -->
+          <button
+            v-if="live.joinable.value.length"
+            class="mode-item mode-item--live"
+            :disabled="mpStore.loading"
+            @click="handleJoinLive"
+          >
+            <span class="mode-glyph mode-glyph--live"><Users :size="17" :stroke-width="2.25" aria-hidden="true" /></span>
+            <span class="mode-text">
+              <span class="mode-name"><span class="live-dot" aria-hidden="true" />{{ liveHeadline }}</span>
+              <span class="mode-hint">{{ liveHint }}</span>
+            </span>
+            <ChevronRight class="mode-chev" :size="16" aria-hidden="true" />
+          </button>
           <button class="mode-item" :disabled="mpStore.loading" @click="handleQuickMatch">
             <span class="mode-glyph mode-glyph--cyan"><Zap :size="17" :stroke-width="2.25" aria-hidden="true" /></span>
             <span class="mode-text">
@@ -175,7 +224,21 @@
             <span class="mode-glyph mode-glyph--dim"><Bot :size="17" :stroke-width="2.25" aria-hidden="true" /></span>
             <span class="mode-text">
               <span class="mode-name">Play vs bot</span>
-              <span class="mode-hint">Practise solo, nothing on the line</span>
+              <span class="mode-hint">
+                {{ ladderHint }}
+                <span class="mode-help" role="img" :aria-label="LADDER_EXPLAINER">
+                  <HelpCircle :size="13" :stroke-width="2.25" />
+                  <!-- aria-hidden: the concise aria-label above is what gets
+                       read, or the whole panel would be appended to the row's
+                       accessible name. -->
+                  <span class="mode-tip" aria-hidden="true">
+                    <strong class="mode-tip-title">The ladder</strong>
+                    Eight opponents, easiest to hardest. Each plays its own way -
+                    Vera hoards wilds, Kobra stacks every draw she holds. Beat one
+                    to unlock the next.
+                  </span>
+                </span>
+              </span>
             </span>
             <ChevronRight class="mode-chev" :size="16" aria-hidden="true" />
           </button>
@@ -360,11 +423,11 @@
 
 
     <!-- Guests only: plain sign-out abandons the guest profile and its
-         server-side stats. Claiming (CREATE ACCOUNT) is the safe exit. -->
+         server-side stats. Claiming (CLAIM ACCOUNT) is the safe exit. -->
     <ConfirmDialog
       :open="showSignOutConfirm"
       title="Sign out of this guest profile?"
-      message="Signing out abandons this guest profile and its stats. CREATE ACCOUNT claims it first — free, and everything you've earned stays."
+      message="Signing out abandons this guest profile and its stats. CLAIM ACCOUNT keeps it - free, and everything you've earned stays."
       confirm-label="SIGN OUT ANYWAY"
       cancel-label="GO BACK"
       @confirm="confirmSignOut"
@@ -438,12 +501,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
-import { Copy, Check, Flame, Pencil, X, Zap, Hash, Bot, ChevronRight } from 'lucide-vue-next'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { Copy, Check, Flame, Pencil, X, Zap, Hash, Bot, ChevronRight, Minus, Skull, Users, HelpCircle, ChevronDown } from 'lucide-vue-next'
 import { useRetentionStore } from '../stores/retentionStore'
-import { getDailyRecord } from '../utils/dailyChallenge'
+import {
+    getDailyRecord, fetchServerDailyRecord, dailyGridCells, buildDailyShareText,
+} from '../utils/dailyChallenge'
+import { localDateString } from '../utils/seededRng'
+import { generateDailyShareImage, shareOrDownload } from '../utils/shareImage'
 import { useLeaderboard } from '../composables/useLeaderboard'
+import { useLiveTables } from '../composables/useLiveTables'
+import { nextBot, ladderProgress, isLadderComplete } from '../utils/botLadder'
 import { navigate } from '../utils/routes'
+import { track } from '../utils/analytics'
 import { useRanks } from '../composables/useRanks'
 import { skinColors } from '../utils/cosmetics'
 import CardBack from './game/CardBack.vue'
@@ -471,6 +541,78 @@ const retention = useRetentionStore()
 // Re-read on every mount: the lobby unmounts while the daily game plays, so
 // returning from it always shows the fresh done state.
 const dailyRecord = ref(getDailyRecord())
+// The local record is per device. When it is missing but the player is signed
+// in, ask the server before offering PLAY — otherwise a phone-then-laptop
+// player starts a run the unique index will refuse to score.
+onMounted(async () => {
+    if (dailyRecord.value || !authStore.user?.id) return
+    const remote = await fetchServerDailyRecord(authStore.user.id, localDateString())
+    if (remote) dailyRecord.value = remote
+})
+
+const dailyCells = computed(() => dailyGridCells(dailyRecord.value?.log))
+
+const dailyPercentile = computed(() => {
+    const ctx = lb.dailyContext.value
+    if (!ctx?.my_rank || !ctx.total_players) return null
+    return Math.max(1, Math.ceil((ctx.my_rank / ctx.total_players) * 100))
+})
+
+const sharingDaily = ref(false)
+const dailySharedAs = ref<'shared' | 'copied' | null>(null)
+const dailyShareLabel = computed(() => {
+    if (sharingDaily.value) return 'Preparing…'
+    if (dailySharedAs.value === 'copied') return 'Copied'
+    if (dailySharedAs.value === 'shared') return 'Shared'
+    return 'Share result'
+})
+
+async function onShareDaily() {
+    const rec = dailyRecord.value
+    if (!rec || sharingDaily.value) return
+    sharingDaily.value = true
+    try {
+        const ctx = lb.dailyContext.value
+        const rank = ctx?.my_rank && ctx.total_players
+            ? { rank: ctx.my_rank, total: ctx.total_players }
+            : undefined
+        const text = buildDailyShareText(rec, rank)
+
+        // The run is only worth an image when we still have it. A record
+        // recovered from the server has the outcome but no grid to draw.
+        if (dailyCells.value.length) {
+            const blob = await generateDailyShareImage({
+                date: rec.date,
+                result: rec.result,
+                turns: rec.turns,
+                cells: dailyCells.value,
+                percentile: dailyPercentile.value,
+                siteUrl: 'open-mercy.com',
+            })
+            if (blob) {
+                await shareOrDownload(blob, `open-mercy-daily-${rec.date}.png`)
+                dailySharedAs.value = 'shared'
+                track('share', { method: 'image', content_type: 'daily' })
+                return
+            }
+        }
+        if (navigator.share) {
+            await navigator.share({ text })
+            dailySharedAs.value = 'shared'
+            track('share', { method: 'native', content_type: 'daily' })
+            return
+        }
+        await navigator.clipboard.writeText(text)
+        dailySharedAs.value = 'copied'
+        track('share', { method: 'clipboard', content_type: 'daily' })
+    } catch {
+        // Dismissed sheet, denied clipboard, canvas refusal — leave the button
+        // unconfirmed rather than claiming a share that did not happen.
+    } finally {
+        sharingDaily.value = false
+    }
+}
+
 const dailyDateLabel = new Date()
   .toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   .toUpperCase()
@@ -606,6 +748,63 @@ async function handleCreateGame() {
   await mpStore.createGame()
 }
 
+// Re-read on mount: the lobby unmounts while a solo game plays, so returning
+// from a win always shows the newly unlocked opponent.
+const nextOpponent = ref(nextBot())
+const ladder = ref(ladderProgress())
+const ladderDone = ref(isLadderComplete())
+onMounted(() => {
+    nextOpponent.value = nextBot()
+    ladder.value = ladderProgress()
+    ladderDone.value = isLadderComplete()
+})
+
+const LADDER_EXPLAINER =
+    'The ladder: eight opponents from easiest to hardest, each with its own style. '
+    + 'Beat one to unlock the next.'
+
+function ordinal(n: number): string {
+    const rem100 = n % 100
+    if (rem100 >= 11 && rem100 <= 13) return `${n}th`
+    return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`
+}
+
+// Mode first, ladder second. "Play vs Scrap / Opponent 1 of 8" told a new
+// player neither what the mode was nor what the number meant — it reads as a
+// completion count when it is a position.
+const ladderHint = computed(() =>
+    ladderDone.value
+        ? `All 8 beaten - rematch ${nextOpponent.value.name}`
+        : `Next up: ${nextOpponent.value.name}, ${ordinal(ladder.value.beaten + 1)} of ${ladder.value.total} opponents`,
+)
+
+const live = useLiveTables()
+onMounted(() => live.start())
+
+const liveHeadline = computed(() => {
+    const n = live.waitingPlayers.value
+    return n === 1 ? 'Someone is waiting' : `${n} players waiting`
+})
+
+const liveHint = computed(() => {
+    const rooms = live.joinable.value.length
+    const roomText = rooms === 1 ? '1 open room' : `${rooms} open rooms`
+    const running = live.inProgressCount.value
+    if (!running) return `${roomText} - sit down now`
+    return `${roomText}, ${running} game${running === 1 ? '' : 's'} in progress`
+})
+
+// Fullest room first: joining the busiest table is more likely to start a
+// game than padding out a room with one bored person in it.
+async function handleJoinLive() {
+    const target = [...live.joinable.value].sort((a, b) => b.players - a.players)[0]
+    if (!target || mpStore.loading) return
+    roomEnded.value = false
+    const joined = await mpStore.joinGame(target.code, 'live')
+    // The room may have filled or started between poll and click.
+    if (!joined) await live.refresh()
+}
+
 async function handleQuickMatch() {
   roomEnded.value = false
   await mpStore.quickMatch()
@@ -658,6 +857,48 @@ async function saveName() {
     // so other players see the new name, not just future games.
     if (mpStore.currentGame) await mpStore.updateMyName(name)
   }
+}
+
+// --- Account menu ---------------------------------------------------------
+const accountOpen = ref(false)
+const accountRef = ref<HTMLElement | null>(null)
+
+function closeAccount() { accountOpen.value = false }
+
+function onDocPointer(e: PointerEvent) {
+    if (!accountOpen.value) return
+    if (accountRef.value && !accountRef.value.contains(e.target as Node)) closeAccount()
+}
+function onDocKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') closeAccount()
+}
+onMounted(() => {
+    document.addEventListener('pointerdown', onDocPointer)
+    document.addEventListener('keydown', onDocKey)
+})
+onUnmounted(() => {
+    document.removeEventListener('pointerdown', onDocPointer)
+    document.removeEventListener('keydown', onDocKey)
+})
+
+// share_code only exists once leaderboards-v2.sql has run, and a brand-new
+// guest row may not have one yet. Falling back to the dashboard keeps the item
+// from being a dead end.
+function viewProfile() {
+    closeAccount()
+    const code = authStore.profile?.share_code
+    if (code) navigate({ name: 'profile', code })
+    else emit('showStats')
+}
+
+function editNameFromMenu() {
+    closeAccount()
+    startEditName('bar')
+}
+
+function signOutFromMenu() {
+    closeAccount()
+    requestSignOut()
 }
 
 function upgradeAccount() {
@@ -1004,6 +1245,52 @@ function copyLink() {
 .daily-card.done {
   border-color: rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.02);
+}
+
+/* The run, one cell per turn. Wraps naturally rather than forcing a fixed
+   column count — the card is narrower than the share image and a hard grid
+   would leave a ragged last row at some widths. */
+.daily-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.run-cell {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+}
+
+.run-cell--played { background: var(--color-neon-green); }
+.run-cell--drew { background: #52525b; }
+.run-cell--stacked { background: var(--color-alert); }
+
+.daily-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.legend-item :deep(svg) { flex-shrink: 0; }
+.daily-legend .legend-item:nth-child(1) :deep(svg) { color: var(--color-neon-green); }
+.daily-legend .legend-item:nth-child(2) :deep(svg) { color: #8b8b93; }
+.daily-legend .legend-item:nth-child(3) :deep(svg) { color: var(--color-alert); }
+
+.daily-elsewhere {
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.4);
+  margin: 0;
 }
 
 .daily-head {
@@ -1369,6 +1656,169 @@ function copyLink() {
    multiplayer, neutral = practice) per the palette convention. */
 .mode-glyph--cyan {
   color: var(--color-neon-blue);
+}
+
+/* Not a button: .mode-item is already one, and nesting interactive elements
+   is invalid and breaks keyboard nav. A labelled span still gets the native
+   hover tooltip and is announced by screen readers. */
+/* Account menu -------------------------------------------------------------
+   Anchored to the name chip and right-aligned, so on a narrow screen it grows
+   inwards from the right edge instead of pushing past it. */
+.account {
+  position: relative;
+  display: inline-flex;
+}
+
+.account-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 12rem;
+  /* Never wider than the viewport minus the bar's own padding. */
+  max-width: calc(100vw - var(--spacing-8));
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing-1);
+  background: #16171a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  z-index: 60;
+}
+
+.account-item {
+  appearance: none;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: var(--spacing-2) var(--spacing-3);
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.82rem;
+  color: rgba(255, 255, 255, 0.8);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.account-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.account-item--out {
+  margin-top: var(--spacing-1);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.mode-help {
+  position: relative;
+  display: inline-flex;
+  vertical-align: -2px;
+  margin-left: var(--spacing-1);
+  color: rgba(255, 255, 255, 0.35);
+  cursor: help;
+}
+
+.mode-help:hover { color: var(--color-hazard); }
+
+/* Replaces the native title tooltip, which the browser delays about a second
+   and paints in OS chrome that ignores the theme entirely. Opens above so the
+   card's bottom edge cannot clip it. */
+.mode-tip {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  width: max-content;
+  max-width: 17rem;
+  padding: var(--spacing-2) var(--spacing-3);
+  background: #16171a;
+  border: 1px solid rgba(255, 204, 0, 0.3);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.mode-tip-title {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--color-hazard);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.66rem;
+}
+
+/* The notch, drawn as a rotated square tucked under the panel edge. */
+.mode-tip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -5px 0 0 -4px;
+  background: #16171a;
+  border-right: 1px solid rgba(255, 204, 0, 0.3);
+  border-bottom: 1px solid rgba(255, 204, 0, 0.3);
+  transform: rotate(45deg);
+}
+
+.mode-help:hover .mode-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mode-tip { transition: none; }
+}
+
+.mode-glyph--live {
+  color: var(--color-neon-green);
+}
+
+/* Slightly lifted from the neighbouring rows: this one is only on screen when
+   there is genuinely someone to play against, so it should read as the live
+   option rather than another menu item. */
+.mode-item--live {
+  border-color: rgba(0, 255, 102, 0.22);
+  background: rgba(0, 255, 102, 0.04);
+}
+
+.mode-item--live:hover:not(:disabled) {
+  border-color: rgba(0, 255, 102, 0.45);
+}
+
+.live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--spacing-2);
+  border-radius: 50%;
+  background: var(--color-neon-green);
+  vertical-align: middle;
+  animation: live-pulse 2s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
 }
 
 .mode-glyph--dim {
@@ -1921,8 +2371,24 @@ function copyLink() {
     letter-spacing: 0.15em;
   }
 
+  /* Was display:none when the chip was only a rename affordance and the bar
+     was tight. It is now the only route to profile, stats and sign out, so it
+     has to survive on a phone — truncated rather than hidden. */
   .username-chip {
-    display: none;
+    max-width: 8.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.7rem;
+    padding: var(--spacing-1) var(--spacing-2);
+    min-height: 36px;
+  }
+
+  /* Menu items keep a comfortable tap target and may wrap on a narrow phone. */
+  .account-item {
+    padding: var(--spacing-3);
+    min-height: 40px;
+    white-space: normal;
   }
 
   /* Brand + account links share one row; compact the links so they fit,

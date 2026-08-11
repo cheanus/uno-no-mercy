@@ -5,7 +5,7 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 ## UI conventions
 
 - Icons come from `lucide-vue-next` (already a dependency) - never emoji glyphs in UI chrome. Country flag emoji on leaderboards/profiles are the one exception.
-- Concerns are color-zoned with the UNO palette: hazard yellow = daily/streak loop, alert red = primary create action, neon cyan = multiplayer, neutral = practice/meta.
+- Concerns are color-zoned with the deck palette: hazard yellow = daily/streak loop, alert red = primary create action, neon cyan = multiplayer, neutral = practice/meta.
 
 ## CSS tokens
 
@@ -24,10 +24,11 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 ## Cloudflare Pages
 
 - **Do not add `/* /index.html 200` to `_redirects`** - Pages flags it as an infinite loop and ignores it. Deep links (`/leaderboard`, `/p/<code>`) work via Pages' automatic SPA fallback, which applies because the build output has no `404.html`.
+- **`_redirects` cannot host-match**: absolute-URL sources (`https://old-domain.com/*`) are rejected with "Only relative URLs are allowed" - and one invalid line reports in the build log while the whole file parses to 0 rules. Host-level redirects (domain bridge, www→apex) live in `functions/_middleware.js`. Check the deploy log's "Parsed N valid redirect rules" line whenever `_redirects` changes.
 - **The Pages project's root directory is the REPO ROOT**, not `frontend/` (the project config has `pages_build_output_dir = "frontend/dist"`). Pages Functions therefore live at repo-root `functions/` - a `frontend/functions/` directory is silently ignored (no build error; the routes just serve the SPA shell instead). Verify with `npx wrangler pages download config uno-no-mercy` if in doubt, and delete the downloaded `wrangler.toml` afterward - committing it would switch the project to file-managed config.
 - Functions deploy with the normal Pages build - no separate wrangler deploy.
 - `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are available to Pages Functions as env bindings.
-- Verify function behavior locally with `npx wrangler pages dev frontend/dist` from the repo root; env can be overridden per-run with `--binding KEY=VALUE`.
+- Verify function behavior locally with `npx wrangler pages dev frontend/dist` from the repo root; env can be overridden per-run with `--binding KEY=VALUE`. Pass `--compatibility-date=<yesterday>` too: with no date wrangler defaults to *today*, and the bundled runtime only supports dates up to its own release, so the Worker fails to start with "requires compatibility date X, but the newest date supported by this server binary is X-1".
 - A function that fails to deploy is indistinguishable from a working page at the HTTP level (200 + HTML via SPA fallback). When consuming a function from the client, check the response content-type, and after deploying a new function, curl its route on the deployment URL and confirm you get its actual output.
 
 ## Game server (Cloudflare Worker + Durable Objects)
@@ -44,6 +45,18 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 - Schema changes ship as SQL files in `supabase/` for manual runs in the SQL Editor, additive only. Run order matters when files depend on each other's columns (e.g. `leaderboards-v2.sql` before `profile-pages.sql`).
 - Changing a function's return columns requires `drop function` + recreate - `create or replace` can't do it. The drop triggers the SQL Editor's destructive-operation warning; that's expected.
 - The frontend feature-detects every definer function (probe once, hide the surface on error), so merging frontend and running SQL can happen in either order without breaking prod.
+
+### OAuth (Google)
+
+- **The authorize hop must bypass the Supabase proxy.** `supabase-proxy` forwards with `redirect: 'follow'`, so a top-level navigation to its `/auth/v1/authorize` makes the worker chase Supabase's 302 to Google and return Google's sign-in HTML from the `workers.dev` origin, where the login can never complete. Mint the URL with `skipBrowserRedirect: true` and swap the origin back (`utils/oauthRedirect.ts`). Only that navigation skips the proxy; the PKCE token exchange still runs on the client's configured URL.
+- Guest conversion uses `linkIdentity()`, not a fresh sign-in: attaching an identity to the anonymous user keeps the same user id, which is what keeps the profile row, share code and `game_results` attached. It needs **manual linking** enabled on the project, or it fails with `manual_linking_disabled`.
+- `linkIdentity()` navigates away, so its failures never reject at the call site. A collision comes back as `error_code=identity_already_exists` in the return URL and is read once in `authStore.initialize()`. Clear those params surgically - `?join=<code>` carries multiplayer invites and `App.vue` reads it immediately after `initialize()`.
+- The Google consent screen must be **published**, not left in Testing. Only `openid email profile` is requested, all non-sensitive, so publishing needs no verification review and carries no user cap; Testing status silently caps or warns instead.
+
+## Tests
+
+- `src/lib/supabase.ts` **throws at import time** when `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are unset, and the CI workflow passes no env. So any spec whose import graph reaches that module must `vi.mock('../../lib/supabase', ...)` — see `stores/__tests__/gameStore.test.ts`. This passes locally either way because `frontend/.env` exists, so it only ever shows up as a red CI on a green local run. Reproduce with `mv .env .env.hidden && npx vitest run` (restore it afterwards).
+- `npm run build` does **not** catch this: `import.meta.env` compiles to `undefined` and the throw is runtime.
 
 ## Data quality
 
