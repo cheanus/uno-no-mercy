@@ -84,6 +84,12 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     let spectateStartedAt = 0
     let spectatedThisGame = false
     let koN = 0
+    // The most recent wire game event, so pull-based consumers (the MCP layer)
+    // can tell WHAT just happened (a hand swap, a roulette draw, an
+    // elimination, …) without diffing snapshots. `n` increments per event;
+    // compare it across get_state calls to detect new events.
+    const lastEvent = ref<{ t: string; n: number } | null>(null)
+    let eventN = 0
     const lastAction = ref<{ text: string; n: number } | null>(null)
     const lastRemotePlay = ref<{ userId: string; card: Card; n: number } | null>(null)
     let actionN = 0
@@ -294,6 +300,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
             case 'event': {
                 const ev = msg.ev
+                lastEvent.value = { t: ev.t, n: ++eventN }
                 switch (ev.t) {
                     case 'STARTED':
                         // Fresh deal (first game or a rematch) — stats are per game.
@@ -616,6 +623,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         rouletteRevealQueue.value = []
         rouletteRevealDraining = false
         if (rouletteRevealTimer) { clearTimeout(rouletteRevealTimer); rouletteRevealTimer = null }
+        lastEvent.value = null
         lastAction.value = null
         lastRemotePlay.value = null
         error.value = null
@@ -936,6 +944,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         catchableUserId,
         catchableTargets,
         receiverUnoPrompt,
+        lastEvent,
         catchPlayer,
         mpStats,
         createGame,

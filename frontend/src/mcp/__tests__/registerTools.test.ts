@@ -76,6 +76,8 @@ interface McpState {
     your_hand: Card[]
     skip_stack: number
     you: { id: string | null; name: string | null }
+    should_call_uno: boolean
+    last_event: { t: string; n: number } | null
     opponents: Array<{ id: string; name: string; card_count: number | null; eliminated: boolean }>
     notice?: string
     required_action: {
@@ -341,5 +343,72 @@ describe('state humanization', () => {
         const state = (await mcp.callTool('wait_for_turn')) as unknown as McpState
         expect(state.notice).toContain('Not in a game yet')
         expect(state.required_action.action).toBe('start_or_join')
+    })
+})
+
+describe('wait_for_turn round-2 regressions', () => {
+    it('resolves when the turn lands on the agent — no 100% timeout', async () => {
+        const ws = await joinRoom()
+        // Opponent's turn: the wait begins.
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView({ currentPlayerId: 'opp' }) })
+        const pending = mcp.callTool('wait_for_turn')
+
+        // The next snapshot hands the turn over — the wait must resolve.
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+        const state = (await pending) as unknown as McpState & { timed_out?: boolean }
+        expect(state.timed_out).toBeUndefined()
+        expect(state.required_action.action).toBe('play_or_draw')
+    })
+
+    it('times out with a timed_out marker when nothing changes', async () => {
+        const ws = await joinRoom()
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView({ currentPlayerId: 'opp' }) })
+
+        const state = (await mcp.callTool('wait_for_turn', { timeout_ms: 150 })) as unknown as McpState & { timed_out?: boolean }
+        expect(state.timed_out).toBe(true)
+    })
+
+    it('offers call_uno whenever should_call_uno is true, even off-turn', async () => {
+        const ws = await joinRoom()
+        // Two cards, opponent's turn: MERCY is still callable (exposed/catch
+        // windows are off-turn), so the tool must be registered.
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView({ currentPlayerId: 'opp' }) })
+
+        const state = (await mcp.callTool('get_state')) as unknown as McpState
+        expect(state.should_call_uno).toBe(true)
+        expect(mcp.listTools().map(t => t.name)).toContain('call_uno')
+    })
+
+    it('surfaces the last wire event so a swap is not mistaken for a draw', async () => {
+        const ws = await joinRoom()
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView() })
+
+        ws.receive({ t: 'event', seq: 2, ev: { t: 'HANDS_SWAPPED', by: 'opp', target: 'me' } })
+        const state = (await mcp.callTool('get_state')) as unknown as McpState
+        expect(state.last_event).toEqual({ t: 'HANDS_SWAPPED', n: 1 })
+
+        // A later event bumps the counter — the agent can detect new events.
+        ws.receive({ t: 'event', seq: 3, ev: { t: 'CARD_PLAYED', by: 'opp', card: card('c-opp', 'red', 'skip') } })
+        const state2 = (await mcp.callTool('get_state')) as unknown as McpState
+        expect(state2.last_event).toEqual({ t: 'CARD_PLAYED', n: 2 })
+    })
+
+    it('accept_skip_stack sends, settles, and advances the state', async () => {
+        const ws = await joinRoom()
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView({
+            turnState: 'STACKING_SKIP',
+            skipStack: 2,
+            currentPlayerId: 'me',
+            discardTop: card('c-top', 'red', 'skip'),
+        }) })
+
+        const pending = mcp.callTool('accept_skip_stack')
+        expect(ws.lastSent()).toMatchObject({ t: 'intent', action: { kind: 'ACCEPT_SKIP_STACK' } })
+
+        // Server accepts: token consumed, turn moves on.
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView({ currentPlayerId: 'opp', skipStack: 1 }) })
+        const state = (await pending) as unknown as McpState
+        expect(state.required_action.action).toBe('wait_for_turn')
+        expect(state.skip_stack).toBe(1)
     })
 })

@@ -231,6 +231,7 @@ The agent plays in a loop:
   "skip_stack": 0,
   "you":           { "id": "p-0", "name": "You" },
   "opponents": [ { "id": "p-1", "name": "Terminator", "card_count": 5, "eliminated": false } ],
+  "last_event":    { "t": "HANDS_SWAPPED", "n": 3 },
   "required_action": {
     "action": "play_or_draw",
     "options": {

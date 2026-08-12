@@ -16,7 +16,6 @@
  *     WebMCP standard so a standards-capable agentic browser auto-discovers the
  *     tools just by visiting the site. Absent in most browsers today; guarded.
  */
-import { watch } from 'vue'
 import type { Pinia } from 'pinia'
 import { useMultiplayerStore } from '../stores/multiplayerStore'
 import { useGameStore } from '../stores/gameStore'
@@ -322,9 +321,16 @@ export function registerMcpTools(pinia: Pinia): void {
     // (any time — own turn, or exposed in a catch window after playing to 1).
     // "On my turn only" was a client invention that hid the off-turn save.
     const shouldCallUno = (): boolean => {
+        if (mode() === 'lobby') return false
         if (myHand().length > 2) return false
-        if (mode() === 'multi') return !(mp.myPlayer?.is_eliminated ?? false)
-        if (mode() === 'single') return !(sp.players[0]?.isEliminated ?? false)
+        if (mode() === 'multi') {
+            if (mp.currentGame?.status === 'finished') return false
+            return !(mp.myPlayer?.is_eliminated ?? false)
+        }
+        if (mode() === 'single') {
+            if (sp.gameState === 'GAME_OVER') return false
+            return !(sp.players[0]?.isEliminated ?? false)
+        }
         return false
     }
 
@@ -407,6 +413,11 @@ export function registerMcpTools(pinia: Pinia): void {
             opponents: opponents(),
             required_action: requiredAction(),
             should_call_uno: shouldCallUno(),
+            // What just happened (wire event name + a monotonic counter): a
+            // 7-swap / 0-rotate lands as 'HANDS_SWAPPED', a drawn playable as
+            // 'YOU_DREW', a knockout as 'ELIMINATED'. Compare `n` across calls
+            // to detect new events without diffing your_hand.
+            last_event: m === 'multi' ? mp.lastEvent : m === 'single' ? sp.lastEvent : null,
             // Game-over info (present on a finished round): who won, who was
             // eliminated and why, and the agent's own fate. The wire's
             // elimination reason distinguishes a 25-card mercy bust from a
@@ -478,37 +489,38 @@ export function registerMcpTools(pinia: Pinia): void {
         await settle()
     }
 
-    // Resolve when the agent has an action to take, or after timeout.
+    // Resolve when the agent has an action to take, or after timeout. Polls
+    // the store, deliberately NOT a Vue watch: the watch path depends on the
+    // store's reactive graph firing in whatever context the agent drives the
+    // page from (CDP evaluate, idle callbacks, backgrounded tabs), and a
+    // missed flush turned this tool into a 100% timeout in the field. A
+    // 100ms state poll is deterministic, and the reads are plain .value
+    // accesses so the freshest snapshot always wins.
     const waitForTurn = (timeoutMs: number): Promise<unknown> => {
         const actionable = () => mode() !== 'lobby' && isMyTurn() && !['DEALING', 'ROULETTE_DRAWING'].includes(turnStateOf())
         if (actionable()) return Promise.resolve(buildState())
         if (mode() === 'lobby') {
-            // Not in a game: the watch below could never fire, so waiting
-            // would just burn the whole timeout. Say so and hand back.
+            // Not in a game: nothing to wait for — say so and hand back
+            // instead of burning the whole timeout.
             return Promise.resolve({
                 ...(buildState() as object),
                 notice: 'Not in a game yet — start_single_player, create_multiplayer_game, or join_multiplayer_game first.',
             })
         }
+        const deadline = Date.now() + timeoutMs
         return new Promise((resolve) => {
-            let settled = false
-            const stop = watch(
-                () => [mode(), isMyTurn(), turnStateOf(), pendingDrawnPlayable()?.id],
-                () => {
-                    if (!settled && actionable()) {
-                        settled = true
-                        stop()
-                        resolve(buildState())
-                    }
-                },
-            )
-            setTimeout(() => {
-                if (!settled) {
-                    settled = true
-                    stop()
-                    resolve({ timed_out: true, ...(buildState() as object) })
+            const tick = () => {
+                if (actionable()) {
+                    resolve(buildState())
+                    return
                 }
-            }, timeoutMs)
+                if (Date.now() >= deadline) {
+                    resolve({ timed_out: true, ...(buildState() as object) })
+                    return
+                }
+                setTimeout(tick, 100)
+            }
+            setTimeout(tick, 100)
         })
     }
 
@@ -819,6 +831,12 @@ export function registerMcpTools(pinia: Pinia): void {
         }
         const names = [...base, 'wait_for_turn', 'leave_game']
         if (m === 'multi' && mp.currentGame?.status === 'waiting') names.push('start_multiplayer_game')
+        // MERCY is callable whenever the server allows (hand <= 2, any time —
+        // including while exposed in a catch window on the opponent's turn),
+        // so register it with the always-available set, not just under
+        // play_or_draw. Missing it while should_call_uno is true stranded the
+        // agent's UNO declaration.
+        if (shouldCallUno()) names.push('call_uno')
         const { action } = requiredAction()
         switch (action) {
             case 'accept_skip_or_counter':
@@ -826,7 +844,6 @@ export function registerMcpTools(pinia: Pinia): void {
                 break
             case 'play_or_draw':
                 names.push('play_card', 'multi_play', 'draw_card')
-                if (shouldCallUno()) names.push('call_uno')
                 break
             case 'play_or_pass_drawn':
                 names.push('play_card', 'pass_drawn_card')

@@ -99,6 +99,12 @@ export const useGameStore = defineStore('game', () => {
     function shout(text: string) {
         lastAction.value = { text, n: ++actionN }
     }
+    // The most recent engine event (same contract as the multiplayer store's
+    // lastEvent): lets the MCP layer tell a hand swap from a draw without
+    // diffing snapshots. Engine names (DRAW / ELIMINATED / …) — the wire
+    // variant spells them out (YOU_DREW / HANDS_SWAPPED / …).
+    const lastEvent = ref<{ t: string; n: number } | null>(null)
+    let eventN = 0
     // House rules: skips stacked against the next player (STACKING_SKIP), and
     // the player who initiated a Color Roulette (they draw until a match).
     const skipStack = ref(0)
@@ -209,6 +215,7 @@ export const useGameStore = defineStore('game', () => {
 
     function applyEvents(events: EngineEvent[]) {
         for (const e of events) {
+            lastEvent.value = { t: e.t, n: ++eventN }
             switch (e.t) {
                 case 'RESHUFFLE':
                     soundEffects.playCardShuffle()
@@ -333,6 +340,7 @@ export const useGameStore = defineStore('game', () => {
         pendingDrawnPlayCard.value = null
         swapInitiatorId.value = null
         lastAction.value = null
+        lastEvent.value = null
         skipStack.value = 0
         gameStartTime.value = Date.now()
 
@@ -1001,6 +1009,7 @@ export const useGameStore = defineStore('game', () => {
         suppressDiscardSlam,
         lastPlay,
         lastAction,
+        lastEvent,
         playerStats,
         initializeGame,
         drawCardFromDeck,
