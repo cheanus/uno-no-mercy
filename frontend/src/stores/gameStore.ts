@@ -28,7 +28,6 @@ export const useGameStore = defineStore('game', () => {
     const TIMINGS = {
         // --- BOT_DELAYS (pure dead time) ---
         botThink: 1100,                 // turn-start -> bot acts (was 2000)
-        botRoulette: 250,               // bot reacts to roulette (was 500)
         botRouletteColorPick: 600,      // bot picks roulette target color (was 1500)
 
         // --- COMPREHENSION_STALLS (human reads the moment) ---
@@ -751,12 +750,6 @@ export const useGameStore = defineStore('game', () => {
         const bot = currentPlayer.value
         if (!bot || !bot.isBot || gameState.value !== 'PLAYING') return
 
-        // Handle special states for Bot
-        if (turnState.value === 'ROULETTE_DRAWING') {
-            executeRouletteDraw()
-            return
-        }
-
         // House rule — skip stack: the bot faces N stacked skips. Counter only
         // with a card of the top's own type (skip on a skip, reverse on a 2p
         // reverse token); otherwise accept the stack.
@@ -813,6 +806,16 @@ export const useGameStore = defineStore('game', () => {
         if (gameState.value !== 'PLAYING') return
 
         const player = currentPlayer.value
+        // The roulette spin is SELF-DRIVING: setRouletteColor starts the draw
+        // chain and every outcome schedules its own continuation (continue ->
+        // next step, match/eliminated -> finishRouletteTurn, exhausted -> the
+        // engine already passed the turn). Acting from here too would run a
+        // SECOND draw loop alongside the spin: the victim draws cards past a
+        // match, and two matches schedule two finishRouletteTurns — each
+        // advances the turn, so the victim's seat is skipped and the next
+        // player (the bot, in 2p) lands a free play.
+        if (player?.isBot && turnState.value === 'ROULETTE_DRAWING') return
+
         // If it's a bot's turn OR bot is forced to act (Roulette)
         if (player?.isBot) {
             // Debounce slightly to prevent rapid-fire on same turn
@@ -825,14 +828,12 @@ export const useGameStore = defineStore('game', () => {
 
                 if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP') {
                     executeBotSwap()
-                } else if (turnState.value === 'ROULETTE_DRAWING') {
-                    executeRouletteDraw()
                 } else if (turnState.value === 'CHOOSING_ROULETTE_COLOR') {
                     executeBotRouletteChoice()
                 } else {
                     executeBotTurn()
                 }
-            }, turnState.value === 'ROULETTE_DRAWING' ? TIMINGS.botRoulette : TIMINGS.botThink)
+            }, TIMINGS.botThink)
         } else {
             // Human player logic:
             // The drawing loop is started by setRouletteColor once they choose.

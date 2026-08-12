@@ -69,6 +69,58 @@ describe('roulette draw with an exhausted deck', () => {
     })
 })
 
+describe('roulette turn ownership after a bot victim draws', () => {
+    // A stale watcher tick used to drive the spin a second time: the turnState
+    // -> ROULETTE_DRAWING change scheduled another executeRouletteDraw while
+    // setRouletteColor was already running the draw chain. Two concurrent
+    // drivers meant two 'match' outcomes -> two finishRouletteTurns, and each
+    // finish advances the turn — the victim's seat got skipped and the next
+    // player (the bot again, in 2p) landed a free play right when it should
+    // have been the human's turn.
+    it('hands the turn back to the human and draws no cards past the match', async () => {
+        vi.useFakeTimers()
+        const store = useGameStore()
+
+        const roulette: Card = { id: 'c-roul', color: 'wild', type: 'wildColorRoulette' }
+        const human = makePlayer('p-0', 'You', [roulette, { ...red5, id: 'c-h1' }])
+        // Bot holds two blues -> chooseWildColor names blue as the target.
+        const bot = { ...makePlayer('p-1', 'Bot', [
+            { id: 'b-1', color: 'blue', type: 'number', value: 5 },
+            { id: 'b-2', color: 'blue', type: 'number', value: 6 },
+        ]), isBot: true } satisfies Player
+        store.players = [human, bot]
+        store.gameState = 'PLAYING'
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.currentPlayerIndex = 0
+        store.discardPile = [red5]
+        store.currentColor = 'red'
+        store.drawStack = 0
+        store.isDealing = false
+        // deck.pop() order: red (miss) -> blue (match) -> extra blues a stale
+        // second driver would keep drawing after the match.
+        store.deck = [
+            { id: 'd-1', color: 'blue', type: 'number', value: 1 },
+            { id: 'd-2', color: 'blue', type: 'number', value: 2 },
+            { id: 'd-3', color: 'red', type: 'number', value: 3 },
+        ]
+
+        store.playerActionPlayCard(roulette)
+        await nextTick() // watcher fires, schedules the bot's think
+        // botThink (1100) -> color pick (600) -> spin draws (520 ea) -> match stall (1100)
+        await vi.advanceTimersByTimeAsync(30000)
+        await nextTick()
+
+        // Turn belongs to the human, spin resolved, nothing pending.
+        expect(store.currentPlayerIndex).toBe(0)
+        expect(store.turnState).toBe('WAITING_FOR_ACTION')
+        expect(store.rouletteTargetColor).toBeNull()
+        expect(vi.getTimerCount()).toBe(0)
+        // The victim drew exactly until the match (red miss + blue match) and
+        // never got to play a card of its own — the two held blues survive.
+        expect(store.players[1]!.hand.map(c => c.id).sort()).toEqual(['b-1', 'b-2', 'd-2', 'd-3'])
+    })
+})
+
 describe('initializeGame', () => {
     it('clears in-flight flags leaked from the previous game', () => {
         const store = useGameStore()
