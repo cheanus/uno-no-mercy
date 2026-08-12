@@ -91,7 +91,7 @@ Deploy (fork-specific — nothing is auto-deployed; the repo has no GitHub conne
 ## Testing & QA
 
 - Vitest, run from `frontend/` with `pnpm test`. `test.include` covers: `frontend/src/**/*.{test,spec}.*`, `../shared/engine/**/*.test.ts`, `../game-server/src/**/*.test.ts` — the game-server has no test runner of its own, so put pure logic in its own module (like `roomGc.ts`, `seats.ts`) and test it here.
-- Naming: engine tests `shared/engine/__tests__/engine.test.ts`; store tests `frontend/src/stores/__tests__/*.test.ts`; util specs colocated `*.spec.ts`.
+- Naming: engine tests `shared/engine/__tests__/engine.test.ts`; store tests `frontend/src/stores/__tests__/*.test.ts`; util specs colocated `*.spec.ts`; WebMCP layer tests `frontend/src/mcp/__tests__/*.test.ts` (node env — stub `window`/`WebSocket`/`localStorage`, mock `lib/supabase` + `webmcpServer`, see `registerTools.test.ts`).
 - Before pushing: `pnpm build` (the vue-tsc gate) + `pnpm test`.
 - Data-quality gate: multiplayer walkover wins record near-zero cards; speed/efficiency records and achievements filter on `cards_played_total >= 5` — keep that filter consistent between `supabase/` SQL (`public_profile`, `weekly_spotlights`) and `frontend/src/utils/achievements.ts` (which has an agreement test suite for exactly this).
 

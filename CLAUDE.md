@@ -56,6 +56,7 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 ## Tests
 
 - `src/lib/supabase.ts` **throws at import time** when `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are unset, and the CI workflow passes no env. So any spec whose import graph reaches that module must `vi.mock('../../lib/supabase', ...)` — see `stores/__tests__/gameStore.test.ts`. This passes locally either way because `frontend/.env` exists, so it only ever shows up as a red CI on a green local run. Reproduce with `mv .env .env.hidden && npx vitest run` (restore it afterwards).
+- MCP-layer specs (`src/mcp/__tests__/registerTools.test.ts`) run in the node environment: besides the supabase/auth/analytics mocks they must stub `window` (the bridge writes `window.__unoMcp`), `WebSocket` (a fake socket drives the multiplayer store), and `localStorage`, and mock the lazy `../webmcpServer` import so the MCP SDK never loads. Use `registerMcpTools(pinia)` with the pinia instance captured from `createPinia()`.
 - `npm run build` does **not** catch this: `import.meta.env` compiles to `undefined` and the throw is runtime.
 
 ## Data quality
@@ -76,6 +77,7 @@ Operational knowledge from taking this fork live (Pages + custom domain + worker
 ### wrangler / Cloudflare
 
 - OAuth creds live at `~/.config/.wrangler/config/default.toml` (XDG path), NOT `~/.wrangler/`. `wrangler login` in a PTY prints a URL and waits for the localhost:8976 callback — the browser must be on the SAME machine.
+- **The fork's game server is `uno-game-server.lin-pyw.workers.dev`, aliased by the custom domain `uno.workers.cheanus.cn` (CNAME at Tencent DNS).** The upstream worker URL (`uno-game-server.shekhaliul44.workers.dev`) in the "Game server" section above is someone else's infrastructure — smoke-check this fork with `curl https://uno.workers.cheanus.cn/health` and never point `VITE_GAME_SERVER_URL` at the upstream one.
 - wrangler 4.84 has no `pages project update` subcommand — change the production branch via `PATCH /accounts/<id>/pages/projects/<name>` `{"production_branch": …}`.
 - **`wrangler pages deploy` branch semantics:** the production URL serves whichever deployment matches the project's production branch name. Deploy with `--branch <production_branch>` explicitly; without it wrangler uses the current git branch and the deploy lands on `<branch>.<project>.pages.dev` instead.
 - Run `wrangler pages deploy frontend/dist` from the REPO ROOT or the root-level `functions/` won't be bundled (a silent SPA-fallback trap — verify function routes by curling them after deploy, e.g. `/api/geo` must return JSON not HTML).

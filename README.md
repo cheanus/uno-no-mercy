@@ -2,7 +2,7 @@
 
 A real-time multiplayer card game with a brutal stacking ruleset. Play online with friends or battle a ruthless AI - all from your browser.
 
-**Play now:** [open-mercy.com](https://open-mercy.com)
+**Play now:** [uno.caveallegory.cn](https://uno.caveallegory.cn)
 
 ## Why this exists
 
@@ -17,10 +17,11 @@ The ruleset popularized by Mattel's UNO Show 'Em No Mercy® never got a proper d
 - **VS Bot** - single-player mode against an AI opponent
 - **Playable by AI agents** - the game exposes [WebMCP](#playing-as-an-ai-agent-webmcp) tools, so an AI agent can discover and play a seat just by visiting the page
 - **Full ruleset** - every card type implemented faithfully, including the brutal ones
-- **7-card swap is optional** - choose to swap hands or keep your own
+- **7-card swap is mandatory** - play a 7 and you swap your entire hand with a player of your choice
 - **Mobile responsive** - playable on phones (320px+), tablets, and desktops
 - **Password reset** - forgot password flow with email recovery
-- **Supabase backend** - auth (including anonymous), game state, and real-time sync via Supabase Realtime
+- **Supabase backend** - anonymous/email auth, profiles, and leaderboards
+- **Authoritative multiplayer server** - a Cloudflare Worker + one Durable Object per room runs the engine and streams personalized snapshots over WebSocket (multiplayer does NOT use Supabase Realtime)
 - **Cloudflare proxy** - optional Cloudflare Worker to bypass regional Supabase blocks
 
 ### Cards included
@@ -32,7 +33,7 @@ The ruleset popularized by Mattel's UNO Show 'Em No Mercy® never got a proper d
 | Reverse Draw 4 | Reverse direction AND +4 |
 | Color Roulette | Victim draws until they hit the chosen color |
 | Discard All | Play every card of the matching color at once |
-| 7 - Swap | Swap hands with any player (or keep your hand) |
+| 7 - Swap | Swap your entire hand with any player (mandatory) |
 | 0 - Rotate | All hands rotate in play direction |
 
 ## Tech stack
@@ -44,7 +45,8 @@ The ruleset popularized by Mattel's UNO Show 'Em No Mercy® never got a proper d
 | State | Pinia |
 | Animations | GSAP |
 | Cards | Programmatic SVG generation (no image assets needed) |
-| Auth + DB + Realtime | Supabase |
+| Auth + DB | Supabase (anonymous auth, profiles, leaderboards) |
+| Multiplayer server | Cloudflare Worker + Durable Objects (WebSocket) |
 | Proxy (optional) | Cloudflare Workers |
 
 ## Project structure
@@ -77,7 +79,7 @@ The ruleset popularized by Mattel's UNO Show 'Em No Mercy® never got a proper d
 ```bash
 git clone https://github.com/alii13/open-mercy.git
 cd open-mercy/frontend
-npm install
+pnpm install          # pnpm is the package manager for this fork (pnpm-lock.yaml)
 ```
 
 ### 2. Set up Supabase
@@ -102,7 +104,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here
 ### 3. Run locally
 
 ```bash
-npm run dev
+pnpm dev
 ```
 
 Open [http://localhost:5173](http://localhost:5173). That's it.
@@ -110,8 +112,8 @@ Open [http://localhost:5173](http://localhost:5173). That's it.
 ### 4. Build for production
 
 ```bash
-npm run build
-npm run preview   # test the production build locally
+pnpm build
+pnpm preview   # test the production build locally
 ```
 
 ### Deploy
