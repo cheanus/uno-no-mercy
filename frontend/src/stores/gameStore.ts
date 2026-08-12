@@ -37,9 +37,9 @@ export const useGameStore = defineStore('game', () => {
         openingDiscardStall: 1400,      // opening card flipped -> its effect resolves
         drawStaggerPenalty: 200,        // per card when human eats a +N stack (was 250 -> 90 too fast, restored drama)
         drawnPlayableAutoPlay: 1400,    // pause to read the drawn card before it auto-plays (was 1000 -> 400 -> 750)
-        rouletteSpin: 600,              // between roulette card reveals — the most dramatic beat (was 800 -> 320 -> 520)
-        rouletteSafeStall: 1600,        // "Safe!" pause — relief should breathe (was 1500 -> 600 -> 1100)
-        rouletteEliminatedStall: 2100,  // mercy-elimination during roulette — emotional landing (was 1000 -> 400 -> 1500)
+        rouletteSpin: 800,              // between roulette card reveals — the most dramatic beat (was 800 -> 320 -> 520 -> 600)
+        rouletteSafeStall: 4500,        // "Safe!" pause — the tray lingers so the drawn cards stay readable (was 1500 -> 600 -> 1100 -> 1600)
+        rouletteEliminatedStall: 4500,  // mercy-elimination during roulette — emotional landing (was 1000 -> 400 -> 1500 -> 2100)
     } as const
 
     // --- State ---

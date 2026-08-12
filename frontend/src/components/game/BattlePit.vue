@@ -14,8 +14,8 @@
     <aside class="pit-rail" aria-label="Game state">
       <div ref="railDirectionRef" class="rail-cell rail-direction" :class="{ ccw: direction === -1 }" :title="direction === 1 ? 'Clockwise' : 'Counter-clockwise'">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" aria-hidden="true">
-          <polyline points="23 4 23 10 17 10" />
-          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+          <polyline :points="directionIcon.polyline" />
+          <path :d="directionIcon.path" />
         </svg>
         <span>{{ direction === 1 ? 'CW' : 'CCW' }}</span>
       </div>
@@ -82,8 +82,8 @@
     <div class="pit-hud-mobile" v-if="myCardCount !== undefined">
       <div class="hud-cell" ref="hudDirectionRef">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12" aria-hidden="true">
-          <polyline points="23 4 23 10 17 10" />
-          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+          <polyline :points="directionIcon.polyline" />
+          <path :d="directionIcon.path" />
         </svg>
         <span>{{ direction === 1 ? 'CW' : 'CCW' }}</span>
       </div>
@@ -128,8 +128,18 @@ const drawHintText = computed(() => (isMobile.value ? 'TAP TO DRAW' : 'CLICK TO 
 // read each face-up draw; slightly smaller on phones so a long spin still
 // fits the pit width.
 const revealCardSize = computed(() =>
-  isMobile.value ? { width: 44, height: 62 } : { width: 50, height: 70 },
+  isMobile.value ? { width: 54, height: 76 } : { width: 64, height: 90 },
 )
+
+// Lucide refresh-cw / refresh-ccw glyphs. The arrow itself mirrors the
+// direction of play — CCW isn't just a reversed spin animation, the
+// arrowhead points the other way too. Mirrors the label's default: anything
+// that isn't explicitly CW (lobby, house-rule CCW start) shows the CCW glyph.
+const DIRECTION_ICON = {
+  cw: { polyline: '23 4 23 10 17 10', path: 'M20.49 15a9 9 0 1 1-2.12-9.36L23 10' },
+  ccw: { polyline: '1 4 1 10 7 10', path: 'M3.51 15a9 9 0 1 0 2.13-9.36L1 10' },
+} as const
+const directionIcon = computed(() => (props.direction === 1 ? DIRECTION_ICON.cw : DIRECTION_ICON.ccw))
 
 const mercyPct = computed(() => {
   if (props.myCardCount === undefined) return 0
