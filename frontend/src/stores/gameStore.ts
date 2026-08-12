@@ -131,7 +131,9 @@ export const useGameStore = defineStore('game', () => {
     // Provenance of the most recent play — who threw which card. Drives the
     // seat-to-pile throw animation and special-card payoffs in GameView. The
     // counter retriggers watchers even when consecutive plays look identical.
-    const lastPlay = ref<{ playerId: string; card: Card; n: number } | null>(null)
+    // `chain` carries the FULL card list for multi-plays — the pile only shows
+    // the top card, so the human needs the chain revealed over the discard.
+    const lastPlay = ref<{ playerId: string; card: Card; n: number; chain?: Card[] } | null>(null)
     let playCounter = 0
 
     // Engine's single constitution stack rule (value + adjacency); the bridge
@@ -774,7 +776,7 @@ export const useGameStore = defineStore('game', () => {
         suppressDiscardSlam.value = false
         const top = cards.find(c => c.id === topCardId) ?? cards[cards.length - 1]!
         playCounter++
-        lastPlay.value = { playerId: currentPlayer.value.id, card: top, n: playCounter }
+        lastPlay.value = { playerId: currentPlayer.value.id, card: top, n: playCounter, chain: cards }
         soundEffects.playCardLand()
     }
 

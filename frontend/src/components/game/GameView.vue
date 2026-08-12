@@ -66,6 +66,7 @@
       :draw-stack="store.drawStack"
       :my-card-count="myPlayer?.hand.length"
       :roulette-reveal="store.rouletteReveal"
+      :chain-reveal="chainReveal"
       @draw="drawCard"
     >
       <template #draw-pile>
@@ -437,6 +438,18 @@ watch(() => store.lastAction, (a) => {
   actionFeedTimer = setTimeout(() => { actionFeed.value = '' }, 2600)
 })
 
+// Chain reveal: a multi-play's full card list, shown briefly over the discard
+// area — the pile only shows the top card. Single-player chains come from the
+// human's own multi_play (the bot never chains).
+const chainReveal = ref<CardType[] | null>(null)
+let chainRevealTimer: ReturnType<typeof setTimeout> | null = null
+watch(() => store.lastPlay, (p) => {
+  if (!p?.chain || p.chain.length < 2) return
+  chainReveal.value = p.chain
+  if (chainRevealTimer) clearTimeout(chainRevealTimer)
+  chainRevealTimer = setTimeout(() => { chainReveal.value = null }, 3200)
+})
+
 // Animation Handling
 const playerHandRef = ref<HTMLElement | null>(null)
 const opponentRefs = ref<Record<string, HTMLElement>>({})
@@ -478,6 +491,7 @@ onUnmounted(() => {
   music.stop()
   killAllFlyingCards()
   if (actionFeedTimer) clearTimeout(actionFeedTimer)
+  if (chainRevealTimer) clearTimeout(chainRevealTimer)
 })
 
 // Duck the music when the game ends so the modal entrance + win/loss

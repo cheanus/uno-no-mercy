@@ -269,6 +269,17 @@ describe('intent rejection handling', () => {
         expect(mp.lastAction?.text).toBe('你与 RIVAL 交换了手牌')
     })
 
+    it('keeps the FULL card list of the last multi-play for the chain reveal', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        const chainCards = [card('c-s1', 'red', 'skip'), card('c-s2', 'blue', 'skip'), card('c-s3', 'green', 'skip')]
+        ws.receive({ t: 'event', seq: 3, ev: { t: 'MULTI_CARD_PLAYED', by: 'opp', cards: chainCards, topCardId: 'c-s3' } })
+
+        expect(mp.lastMultiPlay).toEqual({ by: 'opp', cards: chainCards, n: 1 })
+    })
+
     it('announces that drawing a card resets a prior MERCY call', async () => {
         const mp = useMultiplayerStore()
         const ws = await joinRoom(mp)

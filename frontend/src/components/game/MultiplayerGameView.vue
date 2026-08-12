@@ -75,6 +75,7 @@
       :draw-stack="drawStack"
       :my-card-count="myHand.length"
       :roulette-reveal="mpStore.rouletteReveal"
+      :chain-reveal="chainReveal"
       @draw="handleDraw"
     >
       <template #draw-pile>
@@ -368,8 +369,7 @@ const drawnWildCard = ref<Card | null>(null)
 // Opponents caught on 1 card without calling UNO — we can penalize them.
 // Up to two windows can coexist (an initiator who forgot + a receiver); each
 // renders its own CAUGHT button once its grace period has elapsed.
-const caughtTargets = computed(() =>
-  mpStore.catchableTargets
+const caughtTargets = computed(() => mpStore.catchableTargets
     .filter(t => t.ready && t.id !== authStore.user?.id)
     .map(t => ({ target: mpStore.gamePlayers.find(p => p.user_id === t.id), id: t.id }))
     .filter((x): x is { target: GamePlayerRow; id: string } =>
@@ -392,6 +392,18 @@ watch(() => mpStore.lastAction, (a) => {
   actionFeed.value = a.text
   if (actionFeedTimer) clearTimeout(actionFeedTimer)
   actionFeedTimer = setTimeout(() => { actionFeed.value = '' }, 2600)
+})
+
+// Chain reveal: the last multi-play's full cards, shown briefly over the
+// discard area — the snapshot only carries the chain's top card, so without
+// this a 2-card chain and a 5-card chain are indistinguishable.
+const chainReveal = ref<Card[] | null>(null)
+let chainRevealTimer: ReturnType<typeof setTimeout> | null = null
+watch(() => mpStore.lastMultiPlay, (m) => {
+  if (!m) return
+  chainReveal.value = m.cards
+  if (chainRevealTimer) clearTimeout(chainRevealTimer)
+  chainRevealTimer = setTimeout(() => { chainReveal.value = null }, 3200)
 })
 
 // Animation refs
@@ -837,6 +849,7 @@ onUnmounted(() => {
   music.stop()
   killAllFlyingCards()
   if (koTimer) clearTimeout(koTimer)
+  if (chainRevealTimer) clearTimeout(chainRevealTimer)
 })
 
 // Music starts when game enters 'playing'; ducks on 'finished'.

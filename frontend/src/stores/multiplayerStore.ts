@@ -90,6 +90,12 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     // compare it across get_state calls to detect new events.
     const lastEvent = ref<{ t: string; n: number } | null>(null)
     let eventN = 0
+    // The most recent chain (multi_play) by ANY seat, with the FULL card
+    // list. The snapshot only ever carries the chain's top card, so without
+    // this a viewer cannot tell a 2-card chain from a 5-card one. The UI
+    // shows it briefly over the discard area; the MCP reads it via last_event.
+    const lastMultiPlay = ref<{ by: string; cards: Card[]; n: number } | null>(null)
+    let multiPlayN = 0
     const lastAction = ref<{ text: string; n: number } | null>(null)
     const lastRemotePlay = ref<{ userId: string; card: Card; n: number } | null>(null)
     let actionN = 0
@@ -347,6 +353,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         }
                         break
                     case 'MULTI_CARD_PLAYED':
+                        lastMultiPlay.value = { by: ev.by, cards: ev.cards, n: ++multiPlayN }
                         if (ev.by !== myUserId.value) {
                             // The top card of the chain lands on the pile — that's
                             // what the seat-to-pile throw animates.
@@ -624,6 +631,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         rouletteRevealDraining = false
         if (rouletteRevealTimer) { clearTimeout(rouletteRevealTimer); rouletteRevealTimer = null }
         lastEvent.value = null
+        lastMultiPlay.value = null
         lastAction.value = null
         lastRemotePlay.value = null
         error.value = null
@@ -945,6 +953,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         catchableTargets,
         receiverUnoPrompt,
         lastEvent,
+        lastMultiPlay,
         catchPlayer,
         mpStats,
         createGame,

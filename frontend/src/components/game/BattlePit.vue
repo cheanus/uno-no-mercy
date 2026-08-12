@@ -84,6 +84,35 @@
       >
         <slot name="discard-pile"></slot>
       </div>
+
+      <!-- Chain reveal: the last multi-play's full card list — the discard
+           pile only ever shows the top card, so a 2-card chain and a 5-card
+           chain looked identical. Transient (the view clears it after a beat). -->
+      <div v-if="chainReveal && chainReveal.length > 0" class="chain-reveal" aria-hidden="true">
+        <span class="chain-reveal-title">×{{ chainReveal.length }} CHAIN</span>
+        <div class="chain-reveal-cards">
+          <Card
+            v-for="c in chainReveal"
+            :key="c.id"
+            :card="c"
+            :size="chainCardSize"
+            class="chain-reveal-card"
+          />
+        </div>
+      </div>
+
+      <!-- Draw-stack badge: the accumulated penalty total, right on the table
+           where the stacking fight happens — the left rail's STACK cell is
+           easy to miss mid-battle. -->
+      <div
+        v-if="drawStack && drawStack > 0"
+        class="stack-badge"
+        :class="{ critical: (drawStack ?? 0) >= 12 }"
+        role="status"
+        aria-label="Draw stack total"
+      >
+        +{{ drawStack }} DRAW STACK
+      </div>
     </div>
 
     <!-- Mobile HUD: horizontal pill below the table (rail collapses on small screens) -->
@@ -127,10 +156,18 @@ const props = defineProps<{
   myCardCount?: number
   /** House rule: the victim's roulette draws, face-up for the whole table. */
   rouletteReveal?: CardType[]
+  /** The last multi-play's FULL card list, shown briefly by the view — the
+   *  discard pile only carries the chain's top card. */
+  chainReveal?: CardType[] | null
 }>()
 
 const { isMobile } = useScreenSize()
 const drawHintText = computed(() => (isMobile.value ? 'TAP TO DRAW' : 'CLICK TO DRAW'))
+
+// Chain reveal cards: small enough that a 5-6 card chain still fits the pit.
+const chainCardSize = computed(() =>
+  isMobile.value ? { width: 36, height: 50 } : { width: 44, height: 62 },
+)
 
 // Roulette reveal cards: bigger than the old 40x56 so the whole table can
 // read each face-up draw; slightly smaller on phones so a long spin still
