@@ -7,14 +7,40 @@ import type { StackingMode } from './types'
 export const DEFAULT_STACKING_MODE: StackingMode = 'official'
 
 /**
+ * Marker identities per the house constitution (docs/UNO村宪法.md §1): every
+ * card's marker is its own type, a number's marker is its face value, and a
+ * Wild Reverse Draw 4 carries BOTH the reverse and the +4 markers.
+ */
+function markersOf(card: Card): readonly string[] {
+    if (card.type === 'number') return [String(card.value)]
+    if (card.type === 'wildReverseDraw4') return ['wildReverseDraw4', 'reverse', 'draw4']
+    return [card.type]
+}
+
+/** Two cards are adjacent by symbol when marker sets intersect (§2). */
+function sharesMarker(a: Card, b: Card): boolean {
+    const ma = markersOf(a)
+    return ma.some((m) => markersOf(b).includes(m))
+}
+
+/** Constitution adjacency: same color, a shared marker, or a black (wild) side (§2–3). */
+function isAdjacent(a: Card, b: Card): boolean {
+    if (a.color === 'wild' || b.color === 'wild') return true
+    if (a.color === b.color) return true
+    return sharesMarker(a, b)
+}
+
+/**
  * Checks if a card can be played on top of the current top card.
  *
- * One house-rule set (no stacking-mode selector anymore): official No Mercy
- * stacking — a draw card answers a stack with an equal-or-higher draw value,
- * and nothing else does. Color and type play no role on a stack: a colored
- * draw4 can pile onto a Wild Reverse Draw 4 whatever the live color is (the
- * WRD4 has no color to match), and two colored draw4s can chain as one family.
- * Wild draw cards are held to the same draw-value bar (never stack for free).
+ * Constitution model («UNO村宪法»): adjacency — same color, a shared marker,
+ * or either side being a black (wild) card — is the necessary condition for
+ * every placement; draw stacking adds the equal-or-higher value bar on top of
+ * that. A Wild Reverse Draw 4 answers by either of its two markers (a colored
+ * draw4 or a reverse can follow it whatever the live color is), and a colored
+ * draw4 can never jump onto an unrelated colored draw2 (blue +4 on a yellow +2
+ * is not adjacent). Wild draw cards are exempt from adjacency and held to the
+ * draw-value bar only (never stack for free).
  */
 export function canPlayCard(
     card: Card,
@@ -23,16 +49,16 @@ export function canPlayCard(
     drawStack: number,
     _stackingMode: StackingMode = DEFAULT_STACKING_MODE
 ): boolean {
-    // Stacking Logic - one rule set
+    // Stacking: equal-or-higher draw value AND adjacency (black exempt).
     if (drawStack > 0) {
         const drawVal = getDrawValue(card)
         if (drawVal <= 0) return false
-        return drawVal >= getDrawValue(topCard)
+        return drawVal >= getDrawValue(topCard) && isAdjacent(card, topCard)
     }
 
-    // 2. Standard Uno Logic
+    // Standard matching — the constitution's necessary condition.
 
-    // Wilds are always playable
+    // Wilds are always playable (black = universal color toward the pile).
     if (card.color === 'wild') return true
 
     // Color Match. A Skip/Reverse top follows normal matching — the same-type
@@ -40,15 +66,9 @@ export function canPlayCard(
     // playCard), so a blue number can follow a blue Skip once the token is gone.
     if (card.color === currentColor) return true
 
-    // Value/Symbol Match
-    if (card.type === topCard.type) {
-        if (card.type === 'number') {
-            return card.value === topCard.value
-        }
-        return true
-    }
-
-    return false
+    // Value/Symbol Match: numbers by face value, actions by marker (WRD4's
+    // dual markers count — a reverse or a colored draw4 answers a WRD4 top).
+    return sharesMarker(card, topCard)
 }
 
 export function getDrawValue(card: Card): number {

@@ -41,8 +41,8 @@
         <section class="rules-section rules-section--last">
           <h3 class="rules-subhead">STACKING RULES</h3>
           <ul class="rules-list">
-            <li><strong>Draw stacks</strong> — a draw card answers a stack only with an <strong>equal or higher value</strong>; color and type don't matter on a stack. Whoever can't answer eats the whole pile.</li>
-            <li><strong>Skip stacks</strong> — answer a skip with a skip (or a reverse in 2-player), or eat one skip and the rest move on.</li>
+            <li><strong>Draw stacks</strong> — answer with a draw card of <strong>equal or higher value</strong> that also matches the pile's <strong>color or symbol</strong>; wild cards are exempt. Whoever can't answer eats the whole pile.</li>
+            <li><strong>Skip stacks</strong> — answer with the <strong>same card</strong> (a skip on a skip; in 2-player a reverse stands in for a skip, so a reverse on a reverse), or eat one skip and the rest move on.</li>
             <li><strong>Chains</strong> — play matching same-value cards in one go; effects stack. A chain of 4+ number cards can go <strong>Dragon</strong>: draw up to 24 and play again.</li>
           </ul>
         </section>

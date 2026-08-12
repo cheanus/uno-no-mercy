@@ -229,7 +229,7 @@ interface RoomRecord {
     code: string
     createdAt: number
     hostUserId: string
-    /** 村规 v2: single official stacking — rooms never select another mode. */
+    /** 村规 v2: single constitution stacking — rooms never select another mode. */
     stackingMode: string
     isPublic: boolean
     /** RealtimeKit meeting backing this room's voice channel; created lazily. */

@@ -182,7 +182,7 @@
           >
             {{ mpStore.loading ? 'CREATING...' : 'CREATE GAME' }}
           </Button>
-          <p class="mode-desc">Fixed house rules: official stacking, serial skip tokens, draw-or-pass on the drawn card.</p>
+          <p class="mode-desc">Fixed house rules: constitution stacking (value + adjacency), serial skip tokens, draw-or-pass on the drawn card.</p>
         </div>
 
         <!-- Other ways in: icon-led list rows, one identity color per mode -->
@@ -712,7 +712,7 @@ function handleVoiceMute(userId: string) {
   else voiceStore.toggleMuteForMe(userId)
 }
 
-// House rules are fixed (v2): official stacking, serial skip tokens,
+// House rules are fixed (v2): constitution stacking, serial skip tokens,
 // draw-or-pass on the drawn card. The lobby no longer offers a mode pick.
 // A connected player is one we currently see in realtime presence. Self always
 // counts. Falls back to "connected" if presence hasn't reported anyone yet

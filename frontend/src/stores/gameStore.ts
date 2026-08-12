@@ -117,9 +117,10 @@ export const useGameStore = defineStore('game', () => {
     const lastPlay = ref<{ playerId: string; card: Card; n: number } | null>(null)
     let playCounter = 0
 
-    // Engine's single official stack rule; the bridge state still declares it
-    // (canPlayCard keeps a deprecated placeholder param), so it lives here as
-    // a constant — never surfaced to UI or config. v2 removed the modes.
+    // Engine's single constitution stack rule (value + adjacency); the bridge
+    // state still declares it (canPlayCard keeps a deprecated placeholder
+    // param), so it lives here as a constant — never surfaced to UI or config.
+    // v2 removed the modes.
     const stackingMode = ref<'official'>('official')
 
     // --- Per-player stat tracking (keyed by player id) ---
@@ -261,7 +262,7 @@ export const useGameStore = defineStore('game', () => {
 
     function initializeGame(
         playerNames: string[],
-        // 村规 v2: single official stacking — the mode param is kept for
+        // 村规 v2: single constitution stacking — the mode param is kept for
         // upstream call-site compatibility but never selects another mode.
         _mode?: StackingMode,
         opts?: { dailySeed?: string; botIds?: string[] },

@@ -241,21 +241,21 @@ describe("drawFirstDiscard (house rule: the opening card is the dealer's play)",
     })
 })
 
-describe('canPlayCard stacking', () => {
+describe('canPlayCard stacking value bar', () => {
     const topDraw4 = card('t', 'red', 'draw4')
-    it('the single official rule: a draw answers a stack only with equal-or-higher value', () => {
+    it('a draw answers a stack only with equal-or-higher value (necessary, not sufficient)', () => {
         expect(canPlayCard(card('a', 'blue', 'draw2'), topDraw4, 'red', 4)).toBe(false)
         expect(canPlayCard(card('b', 'blue', 'draw4'), topDraw4, 'red', 4)).toBe(true)
         expect(canPlayCard(card('c', 'wild', 'draw6'), topDraw4, 'red', 4)).toBe(true)
         expect(canPlayCard(card('d', 'wild', 'draw10'), topDraw4, 'red', 4)).toBe(true)
     })
-    it('stacking ignores color/type: colored draw4 piles onto a Wild Reverse Draw 4 of any live color', () => {
+    it('stack adjacency: colored draw4 piles onto a WRD4 of any live color (black exempt / +4 marker)', () => {
         const topWRD4 = card('t-w4', 'wild', 'wildReverseDraw4')
-        // Live color is neither blue nor red — the old color/type gate would
-        // have trapped both. Value is all that matters on a stack.
+        // The WRD4 top is black, so adjacency is exempt whatever the live
+        // color — blue/red draw4s answer it (their +4 marker also matches).
         expect(canPlayCard(card('b4', 'blue', 'draw4'), topWRD4, 'green', 4)).toBe(true)
         expect(canPlayCard(card('r4', 'red', 'draw4'), topWRD4, 'green', 4)).toBe(true)
-        // A bigger draw always answers too, whatever the colors.
+        // A bigger wild draw answers too, whatever the colors.
         expect(canPlayCard(card('g6', 'green', 'draw6'), topWRD4, 'yellow', 4)).toBe(true)
         expect(canPlayCard(card('y2', 'yellow', 'draw2'), topWRD4, 'yellow', 4)).toBe(false)
     })
@@ -783,18 +783,54 @@ describe('canChainCards', () => {
     })
 })
 
-describe('canPlayCard stacking color check', () => {
-    const topD2 = card('c-top-d2', 'red', 'draw2')
+describe('canPlayCard stacking adjacency (constitution §6)', () => {
+    const topD2 = card('c-top-d2', 'yellow', 'draw2')
 
-    it('a colored draw answers a stack by value alone — color/type are irrelevant', () => {
-        // Blue draw4 over a red draw2: bigger value, unrelated color, still
-        // legal (official value-only stacking — the old color/type gate died).
-        expect(canPlayCard(card('a', 'blue', 'draw4'), topD2, 'red', 2)).toBe(true)
-        expect(canPlayCard(card('b', 'red', 'draw4'), topD2, 'red', 2)).toBe(true)
-        // Equal value draws stack regardless of color too (and chain as one family).
-        expect(canPlayCard(card('c', 'blue', 'draw2'), topD2, 'red', 2)).toBe(true)
+    it('a bigger colored draw is rejected when not adjacent (blue +4 on yellow +2)', () => {
+        expect(canPlayCard(card('a', 'blue', 'draw4'), topD2, 'yellow', 2)).toBe(false)
+        expect(canPlayCard(card('b', 'red', 'draw4'), topD2, 'yellow', 2)).toBe(false)
+        // Same color clears the adjacency bar.
+        expect(canPlayCard(card('c', 'yellow', 'draw4'), topD2, 'yellow', 2)).toBe(true)
+    })
+
+    it('same-marker draws stack across colors; wild draws are exempt', () => {
+        // draw2 on draw2: shared marker, any colors.
+        expect(canPlayCard(card('d', 'blue', 'draw2'), topD2, 'yellow', 2)).toBe(true)
+        // Black draw cards answer any colored stack at value 6/10/4.
+        expect(canPlayCard(card('e', 'wild', 'draw6'), topD2, 'yellow', 2)).toBe(true)
+        expect(canPlayCard(card('f', 'wild', 'wildReverseDraw4'), topD2, 'yellow', 2)).toBe(true)
         // Undersized / non-draw still never answer a stack.
-        expect(canPlayCard(card('d', 'red', 'number', 4), topD2, 'red', 2)).toBe(false)
+        expect(canPlayCard(card('g', 'yellow', 'number', 4), topD2, 'yellow', 2)).toBe(false)
+    })
+
+    it('a chain cannot bypass the stack adjacency (first card must be playable)', () => {
+        const b4 = card('h', 'blue', 'draw4')
+        const r4 = card('i', 'red', 'draw4')
+        expect(canChainCards([b4, r4], topD2, 'yellow', 2)).toBe(false)
+    })
+})
+
+describe('canPlayCard WRD4 dual markers on non-stacking tops (constitution §1/2)', () => {
+    const topWRD4 = card('c-top-w4', 'wild', 'wildReverseDraw4')
+
+    it('a reverse or a colored draw4 answers a WRD4 by its 翻转/+4 markers', () => {
+        // Live color is green — neither card matches it, but the markers do.
+        expect(canPlayCard(card('a', 'blue', 'reverse'), topWRD4, 'green', 0)).toBe(true)
+        expect(canPlayCard(card('b', 'blue', 'draw4'), topWRD4, 'green', 0)).toBe(true)
+        expect(canPlayCard(card('c', 'wild', 'wildReverseDraw4'), topWRD4, 'green', 0)).toBe(true)
+    })
+
+    it('markers alone never admit unrelated cards on a WRD4 top', () => {
+        // Skip shares no marker with {翻转, +4}; numbers match by color only.
+        expect(canPlayCard(card('d', 'blue', 'skip'), topWRD4, 'green', 0)).toBe(false)
+        expect(canPlayCard(card('e', 'blue', 'number', 5), topWRD4, 'green', 0)).toBe(false)
+        // Same color still matches like any top.
+        expect(canPlayCard(card('f', 'green', 'skip'), topWRD4, 'green', 0)).toBe(true)
+    })
+
+    it('a WRD4 as the played card is always playable (black)', () => {
+        expect(canPlayCard(topWRD4, card('t', 'red', 'draw4'), 'red', 0)).toBe(true)
+        expect(canPlayCard(topWRD4, card('t2', 'blue', 'reverse'), 'blue', 0)).toBe(true)
     })
 })
 
@@ -1168,9 +1204,9 @@ describe('wildReverseDraw4 parity in 2 players', () => {
     it('«stacking»: after self-targeting WRD4, colored draw4s answer the stack and chain — opponent eats 12', () => {
         // 2p: playing a single WRD4 flips direction, so the player faces their
         // own +4 (parity rule). With the live color set to green, blue+red
-        // draw4s must still answer the stack and chain as one family (official
-        // stacking is value-only; the old color/type gate trapped both cards
-        // here and forced a draw).
+        // draw4s must still answer the stack and chain as one family (the WRD4
+        // top is black — adjacency exempt, value bar only; the old color/type
+        // gate trapped both cards here and forced a draw).
         const b4 = card('b4', 'blue', 'draw4')
         const r4 = card('r4', 'red', 'draw4')
         const s = makeState({

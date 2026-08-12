@@ -56,8 +56,12 @@ Goal: be the first to empty your hand. If your hand ever reaches 25 cards you ar
 ELIMINATED (the mercy rule) — avoid getting buried under draw stacks.
 
 A card is playable if it matches the current color, or matches the top card's
-number/symbol, or is a wild. When a draw card is on top and a draw stack is
-active you may only respond with another draw card (stacking rules vary by mode).
+number/symbol, or is a wild. A Wild Reverse Draw 4 carries both the reverse and
+the +4 markers, so a reverse or a colored draw4 can follow it regardless of the
+live color. When a draw card is on top and a draw stack is active you may only
+respond with another draw card of equal-or-higher draw value that also matches
+the pile's color or symbol (wild draw cards are exempt from the color/symbol
+match). While a skip stack is landing, only the top card's own type answers.
 
 Card types beyond the classic deck:
   - draw2 / draw4 / draw6 / draw10: stack penalties onto the next player.
