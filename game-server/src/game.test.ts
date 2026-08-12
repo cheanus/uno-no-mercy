@@ -3,7 +3,7 @@ import * as engine from '../../shared/engine'
 import type { Card, EngineState } from '../../shared/engine'
 import type { GameEvent } from './protocol'
 import type { GameRecord, SeatedPlayer } from './game'
-import { applyIntent, autoResolveAbsentTurn, buildResultRows, startGame, updateStats, viewEventFor } from './game'
+import { applyIntent, autoResolveAbsentTurn, buildResultRows, forceEliminate, personalView, startGame, updateStats, viewEventFor } from './game'
 
 function card(id: string, color: Card['color'], type: Card['type'], value?: number): Card {
     return { id, color, type, value }
@@ -511,5 +511,37 @@ describe('buildResultRows — anonymous players are never persisted', () => {
         const rows = buildResultRows(game, 'do-ROOM-1', 90)
 
         expect(rows.map(r => r.user_id)).toEqual(['p-0', 'p-1', 'p-2'])
+    })
+})
+
+describe('elimination reasons (mercy vs kick)', () => {
+    it('folds a mercy bust into the reasons map from the event stream', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        updateStats(game, [{ t: 'ELIMINATED', playerId: 'p-0' }])
+        expect(game.eliminationReasons).toEqual({ 'p-0': 'mercy' })
+    })
+
+    it('marks a host kick as kicked and never downgrades it to mercy', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        forceEliminate(game, 'p-1', 'kicked')
+        // The kick itself broadcasts an ELIMINATED event; folding it must not
+        // overwrite the more specific cause.
+        updateStats(game, [{ t: 'ELIMINATED', playerId: 'p-1' }])
+        expect(game.eliminationReasons).toEqual({ 'p-1': 'kicked' })
+    })
+
+    it('surfaces each seat reason on the personalized snapshot', () => {
+        const game = makeGame([seat('p-0'), seat('p-1'), seat('p-2')])
+        forceEliminate(game, 'p-1', 'kicked')
+        updateStats(game, [{ t: 'ELIMINATED', playerId: 'p-2' }])
+        const view = personalView(game, 'playing', 'p-0', [
+            { userId: 'p-0', name: 'P-p-0' },
+            { userId: 'p-1', name: 'P-p-1' },
+            { userId: 'p-2', name: 'P-p-2' },
+        ], new Set(['p-0', 'p-1', 'p-2']), 'p-0')
+
+        expect(view.players.find(p => p.userId === 'p-1')?.eliminatedReason).toBe('kicked')
+        expect(view.players.find(p => p.userId === 'p-2')?.eliminatedReason).toBe('mercy')
+        expect(view.players.find(p => p.userId === 'p-0')?.eliminatedReason).toBeUndefined()
     })
 })

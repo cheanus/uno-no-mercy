@@ -31,6 +31,12 @@ export interface GameRecord {
     /** Per-player stats, persisted to game_results at game end. */
     stats?: Record<string, PlayerGameStats>
     resultsLogged?: boolean
+    /**
+     * Why each seat left the round, for the settlement screen and the MCP
+     * layer. Set by the mercy path (updateStats folding ELIMINATED) and by
+     * forceEliminate; `??=` keeps the first cause that fired.
+     */
+    eliminationReasons?: Record<string, 'mercy' | 'kicked'>
 }
 
 export function statsFor(game: GameRecord, userId: string): PlayerGameStats {
@@ -73,6 +79,12 @@ export function updateStats(game: GameRecord, events: GameEvent[]): void {
                 break
             case 'UNO_PENALTY':
                 statsFor(game, ev.playerId).unoPenalties++
+                break
+            case 'ELIMINATED':
+                // Mercy busts and roulette eliminations surface as ELIMINATED;
+                // a host kick sets its reason before broadcasting, so `??=`
+                // never overwrites the more specific cause.
+                (game.eliminationReasons ??= {})[ev.playerId] ??= 'mercy'
                 break
         }
     }
@@ -139,7 +151,7 @@ export function startGame(players: SeatedPlayer[]): { game: GameRecord; events: 
     }
 
     return {
-        game: { engine: s, pendingDrawnPlayableCardId: null, startedAt: Date.now(), stats, resultsLogged: false },
+        game: { engine: s, pendingDrawnPlayableCardId: null, startedAt: Date.now(), stats, resultsLogged: false, eliminationReasons: {} },
         events: [{ t: 'STARTED' }, ...translateEngineEvents(ev)],
     }
 }
@@ -532,9 +544,14 @@ export function applyUnoCatch(game: GameRecord, targetUserId: string): GameEvent
 }
 
 /** Kick / permanent leave: force-eliminate the seat. Returns null if there was nothing to do. */
-export function forceEliminate(game: GameRecord, userId: string): GameEvent[] | null {
+export function forceEliminate(
+    game: GameRecord,
+    userId: string,
+    reason: 'mercy' | 'kicked' = 'kicked',
+): GameEvent[] | null {
     const ev: EngineEvent[] = []
     if (!engine.eliminatePlayer(game.engine, userId, ev)) return null
+    ;(game.eliminationReasons ??= {})[userId] = reason
     return translateEngineEvents(ev)
 }
 
@@ -624,6 +641,7 @@ export function personalView(
         isEliminated: p.isEliminated,
         connected: connectedIds.has(p.id),
         calledUno: !!s.hasCalledUno[p.id],
+        eliminatedReason: game.eliminationReasons?.[p.id],
     }))
 
     const pendingPlay = game.pendingDrawnPlayableCardId && isChooser

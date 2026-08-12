@@ -201,6 +201,73 @@ describe('optimistic play', () => {
     })
 })
 
+describe('intent rejection handling', () => {
+    it('releases the action guard even for an intent without an optimistic echo', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        // DRAW carries no optimistic — a rejection used to wedge the guard
+        // forever, silently no-opping every later play/draw.
+        await mp.drawCard()
+        const intentId = ws.lastSent<{ id: string }>().id
+        ws.receive({ t: 'error', code: 'invalid-intent', intentId })
+
+        expect(mp.actionInProgress).toBe(false)
+        expect(mp.lastIntentError).toMatchObject({ code: 'invalid-intent' })
+
+        // The next move must actually send instead of silently returning.
+        const sentBefore = ws.sent.length
+        await mp.playCard(red5)
+        expect(ws.sent.length).toBe(sentBefore + 1)
+        expect(ws.lastSent()).toMatchObject({ t: 'intent', action: { kind: 'PLAY_CARD', cardId: 'c-r5' } })
+    })
+
+    it('clears the surfaced rejection on the next snapshot', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        await mp.playCard(red5)
+        const intentId = ws.lastSent<{ id: string }>().id
+        ws.receive({ t: 'error', code: 'invalid-intent', intentId })
+        expect(mp.lastIntentError).not.toBeNull()
+
+        ws.receive({ t: 'snapshot', seq: 3, game: playingView({ currentPlayerId: 'opp' }) })
+        expect(mp.lastIntentError).toBeNull()
+    })
+
+    it('does not roll the render back past a snapshot that landed while the intent was in flight', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        await mp.playCard(red5)
+        const intentId = ws.lastSent<{ id: string }>().id
+        // The opponent's move lands while our intent is still in flight.
+        ws.receive({ t: 'snapshot', seq: 3, game: playingView({ currentPlayerId: 'opp', discardTop: card('c-opp', 'yellow', 'skip') }) })
+        // Our intent is then rejected — the newer snapshot must survive, not
+        // the pre-optimistic view from before the opponent's move (restoring
+        // that stale view was the source of "my turn" ghosts).
+        ws.receive({ t: 'error', code: 'invalid-intent', intentId })
+
+        expect(mp.currentGame?.discard_pile.pop()).toMatchObject({ id: 'c-opp' })
+        expect(mp.currentGame?.current_player_id).toBe('opp')
+    })
+
+    it('announces that drawing a card resets a prior MERCY call', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        const v = playingView()
+        v.players[0]!.calledUno = true
+        ws.receive({ t: 'snapshot', seq: 2, game: v })
+
+        ws.receive({ t: 'event', seq: 3, ev: { t: 'YOU_DREW', cards: [card('c-drawn', 'blue', 'number', 4)] } })
+
+        expect(mp.lastAction?.text).toContain('MERCY')
+    })
+})
+
 describe('remote events', () => {
     it('sets lastRemotePlay for an opponent throw before the snapshot lands', async () => {
         const mp = useMultiplayerStore()
@@ -541,6 +608,17 @@ describe('elimination and spectating', () => {
         expect(track).toHaveBeenCalledWith('mp_spectate_start', expect.objectContaining({
             players_left: expect.any(Number),
         }))
+    })
+
+    it('exposes each eliminated seat reason from the snapshot', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        const v = playingView()
+        v.players[1]!.isEliminated = true
+        v.players[1]!.eliminatedReason = 'mercy'
+        ws.receive({ t: 'snapshot', seq: 2, game: v })
+
+        expect(mp.eliminatedReasons).toEqual({ opp: 'mercy' })
     })
 
     it('closes the spectate clock once at game over, and on leave', async () => {

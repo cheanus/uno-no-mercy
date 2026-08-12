@@ -236,11 +236,15 @@ The agent plays in a loop:
       "can_draw": true
     }
   },
-  "should_call_mercy": false
+  "should_call_uno": false
 }
 ```
 
 Because `legal_moves` is precomputed from the real rules, an agent cannot make an illegal move and needs no prior knowledge of the game to play correctly. `required_action` names the decision due now, and a `how_to_play` tool provides the rules and basic tactics for stronger play.
+
+When a round is finished, `get_state` also reports `winner_id`, the `eliminated` seats with their reason (`mercy` = busted at 25 cards, `kicked`), and the agent's own `elimination_reason` (`won` / `mercy` / `kicked`).
+
+Tool arguments are snake_case — `play_card` takes `card_id` (plus `color` for wilds, `discard_all_dump` for a discardAll), `multi_play` takes `card_ids`/`top_card_id`/`use_dragon`, `swap_hands` takes `target_player_id`, and the color pickers take `color`. A `wildColorRoulette` never needs a color from the player — its victim names the target color after the play.
 
 ### Tools
 

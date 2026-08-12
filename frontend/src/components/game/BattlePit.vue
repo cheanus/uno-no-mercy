@@ -62,7 +62,15 @@
           />
         </div>
       </div>
-      <div class="station draw-station" @click="$emit('draw')">
+      <div
+        class="station draw-station"
+        role="button"
+        tabindex="0"
+        :aria-label="showDrawHint ? drawHintText : 'Draw a card'"
+        @click="$emit('draw')"
+        @keydown.enter.prevent="$emit('draw')"
+        @keydown.space.prevent="$emit('draw')"
+      >
         <slot name="draw-pile"></slot>
         <div class="action-hint" v-if="showDrawHint">
           {{ drawHintText }}

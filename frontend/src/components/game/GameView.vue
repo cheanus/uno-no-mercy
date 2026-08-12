@@ -184,6 +184,7 @@
       :stats="gameStats"
       :is-anonymous="authStore.isAnonymous"
       :kill="shareableKill"
+      :elimination-reason="isWinner ? null : 'mercy'"
       mode="sp"
       @rematch="restart"
       @back-to-lobby="store.returnToLobby()"
@@ -626,6 +627,10 @@ watch(
 )
 
 const gameMessage = computed(() => {
+  // Decision prompts describe a LIVE round — never leak a stale turn/roulette
+  // prompt onto the finished screen (settlement modal is up, the ticker must
+  // not argue with it).
+  if (store.gameState !== 'PLAYING') return ''
   if (store.turnState === 'STACKING_SKIP') {
     return isMyTurn.value
       ? `SKIP STACK +${store.skipStack} — PLAY A SKIP OR ACCEPT`
@@ -634,6 +639,15 @@ const gameMessage = computed(() => {
   if (store.pendingDrawnPlayCard && isMyTurn.value) {
     return 'DREW A PLAYABLE CARD — PLAY IT OR PASS'
   }
+  // A pending draw stack outranks the generic turn prompt: you must eat or
+  // stack higher, not "play or draw".
+  if (isMyTurn.value && store.drawStack > 0 && store.topCard?.type === 'wildReverseDraw4' && store.players.length === 2) {
+    // 2p WRD4 bounce: playing it alone (odd chain) reverses direction and the
+    // +4 comes right back to you — say so or it reads as a UI bug.
+    return 'REVERSE BOUNCE: THE +4 CAME BACK TO YOU'
+  }
+  if (isMyTurn.value && store.drawStack > 0) return `WARNING: DRAW ${store.drawStack} OR STACK HIGHER!`
+  if (!isMyTurn.value && store.drawStack > 0) return `DRAW STACK: +${store.drawStack} PENDING`
   if (store.turnState === 'CHOOSING_PLAYER_TO_SWAP') return isMyTurn.value ? "SELECT PLAYER TO SWAP HANDS" : "BOT IS CHOOSING SWAP TARGET..."
   if (store.turnState === 'CHOOSING_ROULETTE_COLOR') return isMyTurn.value ? "INCOMING ROULETTE! CHOOSE YOUR FATE" : "ROULETTE INITIATED: WAITING FOR VICTIM..."
   if (store.turnState === 'CHOOSING_DEALER_WILD_COLOR') return isMyTurn.value ? 'YOU ARE DEALER — NAME THE OPENING COLOUR' : 'DEALER IS NAMING THE OPENING COLOUR...'

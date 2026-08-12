@@ -101,7 +101,12 @@ export function registerMcpTools(pinia: Pinia): void {
     }
 
     const mode = (): Mode => {
+        // Prefer live room membership over currentGame: the derived row is
+        // null while connecting/reconnecting and could be stale after a
+        // rejected-intent rollback, but the room code is authoritative — a
+        // connected agent must never see lobby tools (create/join) mid-game.
         if (mp.currentGame) return 'multi'
+        if (mp.roomCode) return 'multi'
         if (sp.gameState !== 'LOBBY') return 'single'
         return 'lobby'
     }
@@ -194,6 +199,15 @@ export function registerMcpTools(pinia: Pinia): void {
         const out: Array<{ card_ids: string[]; top_card_id: string; can_dragon: boolean }> = []
         for (const group of byFamily.values()) {
             if (group.length < 2) continue
+            // «村规» skip gate: a travelling skip stack is answered only by
+            // counters of the top's own type (skip on a skip, reverse on a 2p
+            // reverse token) — EVERY chain card included. Any other chain
+            // family advertised here (value chains, draw chains, skipEveryone)
+            // is a dead option the engine rejects outright.
+            if (inSkipGate()) {
+                const counterType = top.type === 'skip' || top.type === 'reverse' ? top.type : null
+                if (!counterType || !group.every((c) => c.type === counterType)) continue
+            }
             if (!canChainCards(group, top, color, stack)) continue
             const canDragon = group.length >= 4 && group.every((c) => c.type === 'number')
             out.push({
@@ -226,6 +240,14 @@ export function registerMcpTools(pinia: Pinia): void {
 
     // Mirror legal_moves: what the agent can legally do right now and how.
     const requiredAction = (): { action: string; options: unknown } => {
+        const finished =
+            (mode() === 'multi' && mp.currentGame?.status === 'finished') ||
+            (mode() === 'single' && sp.gameState === 'GAME_OVER')
+        if (finished) {
+            // No decision is due — the round is over. Never leak a stale
+            // "play or draw" prompt from the last snapshot.
+            return { action: 'game_over', options: null }
+        }
         const ts = turnStateOf()
         if (mode() === 'lobby') {
             return { action: 'start_or_join', options: null }
@@ -233,12 +255,13 @@ export function registerMcpTools(pinia: Pinia): void {
         if (!isMyTurn()) return { action: 'wait_for_turn', options: null }
         if (pendingDrawnPlayable()) {
             // A drawn playable card (wild or not): play it (only that card,
-            // with a color for wilds) or pass.
+            // with a color for non-roulette wilds) or pass. A roulette's
+            // color is chosen by the VICTIM after the play, not the player.
             const card = pendingDrawnPlayable()!
             return {
                 action: 'play_or_pass_drawn',
                 options: {
-                    card: { id: card.id, color: card.color, type: card.type, value: card.value, needs_color: card.color === 'wild' },
+                    card: { id: card.id, color: card.color, type: card.type, value: card.value, needs_color: card.color === 'wild' && card.type !== 'wildColorRoulette' },
                 },
             }
         }
@@ -277,12 +300,15 @@ export function registerMcpTools(pinia: Pinia): void {
                             color: c.color,
                             type: c.type,
                             value: c.value,
-                            needs_color: c.color === 'wild',
+                            needs_color: c.color === 'wild' && c.type !== 'wildColorRoulette',
                         })),
                         chains: chainGroups().map((g) => ({
                             ...g,
                             needs_color: g.top_card_id
-                                ? myHand().find((c) => c.id === g.top_card_id)?.color === 'wild'
+                                ? (() => {
+                                      const top = myHand().find((c) => c.id === g.top_card_id)
+                                      return !!top && top.color === 'wild' && top.type !== 'wildColorRoulette'
+                                  })()
                                 : false,
                         })),
                         can_draw: true,
@@ -291,12 +317,51 @@ export function registerMcpTools(pinia: Pinia): void {
         }
     }
 
-    const shouldCallUno = (): boolean => myHand().length <= 2 && isMyTurn()
+    // Server authority: CALL_UNO is legal whenever the caller holds <= 2 cards
+    // (any time — own turn, or exposed in a catch window after playing to 1).
+    // "On my turn only" was a client invention that hid the off-turn save.
+    const shouldCallUno = (): boolean => {
+        if (myHand().length > 2) return false
+        if (mode() === 'multi') return !(mp.myPlayer?.is_eliminated ?? false)
+        if (mode() === 'single') return !(sp.players[0]?.isEliminated ?? false)
+        return false
+    }
 
     const buildState = () => {
         const m = mode()
         const top = topCard()
         const { color, drawStack } = ruleContext()
+        const finished =
+            (m === 'multi' && mp.currentGame?.status === 'finished') ||
+            (m === 'single' && sp.gameState === 'GAME_OVER')
+        const winnerId =
+            m === 'multi' ? (mp.currentGame?.winner_id ?? null)
+            : m === 'single' ? sp.winnerId
+            : null
+        const meId = m === 'multi' ? (mp.myPlayer?.user_id ?? null) : m === 'single' ? HUMAN_ID : null
+        // Why the agent's OWN seat is out: emptied the hand (won), busted at
+        // 25 (mercy), or removed by the host (kicked). Null while playing.
+        const eliminationReason = (() => {
+            if (!finished || meId === null) return null
+            if (winnerId && winnerId === meId) return 'won'
+            if (m === 'multi') return mp.eliminatedReasons[meId] ?? null
+            if (m === 'single') return sp.players[0]?.isEliminated ? 'mercy' : null
+            return null
+        })()
+        const eliminated = (() => {
+            if (!finished) return []
+            if (m === 'multi') {
+                return mp.gamePlayers
+                    .filter((p) => p.is_eliminated)
+                    .map((p) => ({ id: p.user_id, name: p.name, reason: mp.eliminatedReasons[p.user_id] ?? null }))
+            }
+            if (m === 'single') {
+                return sp.players
+                    .filter((p) => p.isEliminated)
+                    .map((p) => ({ id: p.id, name: p.name, reason: 'mercy' as const }))
+            }
+            return []
+        })()
         const whoseTurn = (() => {
             if (m === 'multi') {
                 if (mp.isMyTurn) return 'you'
@@ -330,6 +395,17 @@ export function registerMcpTools(pinia: Pinia): void {
             opponents: opponents(),
             required_action: requiredAction(),
             should_call_uno: shouldCallUno(),
+            // Game-over info (present on a finished round): who won, who was
+            // eliminated and why, and the agent's own fate. The wire's
+            // elimination reason distinguishes a 25-card mercy bust from a
+            // host kick — both leave the loser with an empty hand.
+            winner_id: winnerId,
+            eliminated,
+            elimination_reason: eliminationReason,
+            has_called_uno:
+                m === 'multi' ? (mp.myPlayer?.has_called_uno ?? false)
+                : m === 'single' ? (sp.hasCalledUno[HUMAN_ID] ?? false)
+                : false,
         }
     }
 
@@ -355,6 +431,39 @@ export function registerMcpTools(pinia: Pinia): void {
             throw new Error(`color must be one of: ${COLORS.join(', ')}`)
         }
         return color as CardColor
+    }
+
+    // Every multiplayer move is optimistic client-side: the intent goes out,
+    // the store echoes it, and the authoritative snapshot (or a rejection)
+    // lands a round-trip later. A tool that returns buildState() before that
+    // settlement hands the agent a pre-acknowledgement view — the source of
+    // "I drew but nothing changed" and "my turn vanished" ghosts. Await the
+    // store's action guard releasing (set on send, cleared by snapshot or
+    // error) and surface a rejection as a thrown error.
+    const settle = async (timeoutMs = 8000): Promise<void> => {
+        const start = Date.now()
+        await new Promise<void>((resolve) => {
+            const check = () => {
+                if (!mp.actionInProgress || Date.now() - start > timeoutMs) {
+                    resolve()
+                    return
+                }
+                setTimeout(check, 40)
+            }
+            check()
+        })
+        const err = mp.lastIntentError
+        if (err) {
+            mp.lastIntentError = null
+            throw new Error(`The server rejected the move (${err.code}${err.text !== err.code ? `: ${err.text}` : ''}). Re-read get_state.`)
+        }
+    }
+
+    // Clear any stale rejection from a previous interaction, then send + await.
+    const act = async (send: () => Promise<void>): Promise<void> => {
+        mp.lastIntentError = null
+        await send()
+        await settle()
     }
 
     // Resolve when the agent has an action to take, or after timeout.
@@ -461,12 +570,12 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'play_card',
             description:
-                'Play a card from your hand by id. For wild cards you must also pass a color. The move is rejected if it is not in your current legal moves. For a discardAll card you may pass discard_all_dump: the ids of the SAME-COLORED hand cards to discard along with it (any subset; empty list = the discardAll goes out alone; omit it = take every same-colored card).',
+                'Play a card from your hand by id. For wild cards (EXCEPT a wild Color Roulette, whose color the victim names after the play) you must also pass a color. The move is rejected if it is not in your current legal moves. For a discardAll card you may pass discard_all_dump: the ids of the SAME-COLORED hand cards to discard along with it (any subset; empty list = the discardAll goes out alone; omit it = take every same-colored card).',
             inputSchema: {
                 type: 'object',
                 properties: {
                     card_id: { type: 'string' },
-                    color: { type: 'string', enum: COLORS, description: 'Required for wild cards.' },
+                    color: { type: 'string', enum: COLORS, description: 'Required for wild cards (not wildColorRoulette).' },
                     discard_all_dump: { type: 'array', items: { type: 'string' }, description: 'Same-colored hand card ids to dump along with a discardAll (subset, optional).' },
                 },
                 required: ['card_id'],
@@ -489,7 +598,9 @@ export function registerMcpTools(pinia: Pinia): void {
                     throw new Error('That card is not a legal play right now. See get_state.required_action.')
                 }
                 let chosen: CardColor | undefined
-                if (card.color === 'wild') chosen = requireColor(args.color)
+                // A Color Roulette's color is the VICTIM's call, made after the
+                // play — the player never names it (the engine ignores it).
+                if (card.color === 'wild' && card.type !== 'wildColorRoulette') chosen = requireColor(args.color)
                 let dump: string[] | undefined
                 if (args.discard_all_dump !== undefined) {
                     if (card.type !== 'discardAll' || !Array.isArray(args.discard_all_dump)) {
@@ -501,7 +612,7 @@ export function registerMcpTools(pinia: Pinia): void {
                         throw new Error('discard_all_dump may only contain same-colored cards from your hand.')
                     }
                 }
-                if (mode() === 'multi') await mp.playCard(card, chosen, dump)
+                if (mode() === 'multi') await act(() => mp.playCard(card, chosen, dump))
                 else sp.playerActionPlayCard(card, chosen, dump)
                 return buildState()
             },
@@ -509,13 +620,13 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'multi_play',
             description:
-                'Play SEVERAL chainable cards from your hand as one chain action (house rule): same value for number cards (0/7 excluded), same type for skip/reverse/skipEveryone, same draw value for draw cards. Pass top_card_id (one of card_ids — the last card in the chain) and, when the chain top is a wild card, the color. Set use_dragon=true to turn a chain of 4+ number cards into a Dragon: draw up to 24 cards and keep the turn for one more play (winning immediately still wins; no-op if your hand is already at 24). get_state.required_action lists viable chains under options.chains.',
+                'Play SEVERAL chainable cards from your hand as one chain action (house rule): same value for number cards (0/7 excluded), same type for skip/reverse/skipEveryone, same draw value for draw cards. Pass top_card_id (one of card_ids — the last card in the chain) and, when the chain top is a wild card (not wildColorRoulette), the color. Set use_dragon=true to turn a chain of 4+ number cards into a Dragon: draw up to 24 cards and keep the turn for one more play (winning immediately still wins; no-op if your hand is already at 24). get_state.required_action lists viable chains under options.chains.',
             inputSchema: {
                 type: 'object',
                 properties: {
                     card_ids: { type: 'array', items: { type: 'string' }, minItems: 2, description: 'Two or more card ids from your hand, in play order.' },
                     top_card_id: { type: 'string', description: 'The last card of the chain (its effect color/type resolves).' },
-                    color: { type: 'string', enum: COLORS, description: 'Required when the chain top is a wild card.' },
+                    color: { type: 'string', enum: COLORS, description: 'Required when the chain top is a wild card (not wildColorRoulette).' },
                     use_dragon: { type: 'boolean', description: 'Dragon skill for 4+ number chains: draw to 24 and keep the turn.' },
                 },
                 required: ['card_ids', 'top_card_id'],
@@ -532,10 +643,14 @@ export function registerMcpTools(pinia: Pinia): void {
                 if (!top) throw new Error('No top card — the game has not started.')
                 const { color, drawStack } = ruleContext()
                 const stack = inSkipGate() ? 0 : drawStack
-                // Gate mirror: while a skip stack is travelling, a chain may
-                // only counter with cards of the top's own type.
+                // Gate mirror: while a skip stack is travelling, the engine
+                // answers only chains whose EVERY card is a counter of the
+                // top's own type (skip on a skip, reverse on a 2p reverse
+                // token) — a first-card-only check let mixed chains through
+                // the local validation and die on the server.
+                const counterType = top.type === 'skip' || top.type === 'reverse' ? top.type : null
                 const firstLegal = inSkipGate()
-                    ? cards[0]!.type === top.type && canPlayCard(cards[0]!, top, color, 0)
+                    ? counterType !== null && cards.every((c) => c.type === counterType) && canPlayCard(cards[0]!, top, color, 0)
                     : canPlayCard(cards[0]!, top, color, drawStack)
                 if (!firstLegal) {
                     throw new Error('The first card of the chain is not a legal play right now. See get_state.required_action.')
@@ -551,8 +666,8 @@ export function registerMcpTools(pinia: Pinia): void {
                     throw new Error('use_dragon requires a chain of 4+ number cards (0/7 cannot chain).')
                 }
                 let chosen: CardColor | undefined
-                if (chainTop.color === 'wild') chosen = requireColor(args.color)
-                if (mode() === 'multi') await mp.multiPlayCardAll(cards, topCardId, chosen, useDragon)
+                if (chainTop.color === 'wild' && chainTop.type !== 'wildColorRoulette') chosen = requireColor(args.color)
+                if (mode() === 'multi') await act(() => mp.multiPlayCardAll(cards, topCardId, chosen, useDragon))
                 else sp.playerActionMultiPlay(cards, topCardId, chosen, useDragon)
                 return buildState()
             },
@@ -565,7 +680,7 @@ export function registerMcpTools(pinia: Pinia): void {
             handler: async () => {
                 requireMyTurn()
                 if (!inSkipGate()) throw new Error('No skip stack is pending on you right now.')
-                if (mode() === 'multi') await mp.acceptSkipStack()
+                if (mode() === 'multi') await act(() => mp.acceptSkipStack())
                 else sp.acceptSkipStack()
                 return buildState()
             },
@@ -573,11 +688,11 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'draw_card',
             description:
-                'Draw from the deck. If a draw stack is active you take the penalty; otherwise you draw one card and may play it (only that card) or pass it.',
+                'Draw from the deck. If a draw stack is active you take the penalty; otherwise you draw one card and may play it (only that card) or pass it. Waits for the server snapshot, so the returned state reflects the draw.',
             inputSchema: noArgs,
             handler: async () => {
                 requireMyTurn()
-                if (mode() === 'multi') await mp.drawCard()
+                if (mode() === 'multi') await act(() => mp.drawCard())
                 else sp.drawCardsForCurrentPlayer()
                 return buildState()
             },
@@ -588,16 +703,13 @@ export function registerMcpTools(pinia: Pinia): void {
             inputSchema: noArgs,
             handler: async () => {
                 requireInGame()
-                // Mirror the UI's gating: callable on your own turn at <=2 cards,
-                // or while you're exposed in a catch window. Anything else would
-                // let an agent mutate UNO state at arbitrary moments.
-                const exposedSelf =
-                    (mode() === 'single' && sp.catchableId === HUMAN_ID) ||
-                    (mode() === 'multi' && !!mp.catchableUserId && mp.catchableUserId === mp.myPlayer?.user_id)
-                if (!shouldCallUno() && !exposedSelf) {
+                // Mirror the server's gate: legal whenever the agent holds
+                // <= 2 cards — own turn, or off-turn while exposed in a catch
+                // window after playing to 1.
+                if (!shouldCallUno()) {
                     throw new Error('Calling MERCY is not available right now.')
                 }
-                if (mode() === 'multi') await mp.callUno()
+                if (mode() === 'multi') await act(() => mp.callUno())
                 else sp.callUno(HUMAN_ID)
                 return buildState()
             },
@@ -613,7 +725,7 @@ export function registerMcpTools(pinia: Pinia): void {
             handler: async (args) => {
                 requireMyTurn()
                 if (typeof args.target_player_id !== 'string') throw new Error('target_player_id is required.')
-                if (mode() === 'multi') await mp.swapHands(args.target_player_id)
+                if (mode() === 'multi') await act(() => mp.swapHands(args.target_player_id))
                 else sp.swapHands(args.target_player_id)
                 return buildState()
             },
@@ -629,7 +741,7 @@ export function registerMcpTools(pinia: Pinia): void {
             handler: async (args) => {
                 requireMyTurn()
                 const c = requireColor(args.color)
-                if (mode() === 'multi') await mp.setRouletteColor(c)
+                if (mode() === 'multi') await act(() => mp.setRouletteColor(c))
                 else sp.setRouletteColor(c)
                 return buildState()
             },
@@ -645,7 +757,7 @@ export function registerMcpTools(pinia: Pinia): void {
             handler: async (args) => {
                 requireMyTurn()
                 const c = requireColor(args.color)
-                if (mode() === 'multi') await mp.chooseDealerWildColor(c)
+                if (mode() === 'multi') await act(() => mp.chooseDealerWildColor(c))
                 else sp.chooseDealerWildColor(c)
                 return buildState()
             },
@@ -656,7 +768,7 @@ export function registerMcpTools(pinia: Pinia): void {
             inputSchema: noArgs,
             handler: async () => {
                 requireMyTurn()
-                if (mode() === 'multi') await mp.passTurn()
+                if (mode() === 'multi') await act(() => mp.passTurn())
                 else sp.passDrawnCard()
                 return buildState()
             },

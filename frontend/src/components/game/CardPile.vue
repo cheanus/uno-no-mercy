@@ -5,9 +5,11 @@
       :class="{ 'is-discard': isDiscard, 'is-draw': !isDiscard }"
       :style="{ width: cardSize.width + 'px', height: cardSize.height + 'px' }"
     >
-      <!-- Draw Pile: Stack of face-down cards -->
+      <!-- Draw Pile: Stack of face-down cards (decorative — the pile is one
+           actionable button in BattlePit, so hide the layered backs from the
+           a11y tree; a pile of 8 sibling targets made agent clicks flaky). -->
       <template v-if="!isDiscard">
-        <div class="pile-stack">
+        <div class="pile-stack" aria-hidden="true">
           <CardBack 
             v-for="i in Math.min(stackDepth, 8)" 
             :key="`stack-${i}`"
@@ -21,12 +23,14 @@
       <!-- Discard Pile: Scattered cards with top visible -->
       <template v-else>
         <div class="discard-scatter">
-          <!-- Background scattered cards for depth -->
+          <!-- Background scattered cards for depth (decorative — the top card
+               below is the only informative a11y node). -->
           <CardBack 
             v-for="i in Math.min(scatterCount, 5)" 
             :key="`scatter-${i}`"
             :size="cardSize"
             class="scattered-card-back"
+            aria-hidden="true"
             :style="getScatterStyle(i)"
           />
           

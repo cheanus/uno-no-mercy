@@ -260,6 +260,7 @@
       :is-spectator="amEliminated"
       :placement="mpStore.myPlacement"
       :total-players="mpStore.gamePlayers.length"
+      :elimination-reason="amEliminated ? (mpStore.eliminatedReasons[myPlayer?.user_id ?? ''] ?? null) : null"
       @rematch="handleGameOverPrimary"
       @back-to-lobby="leaveFromGameOver"
       @upgrade-account="handleUpgrade"
@@ -502,16 +503,30 @@ const turnLabel = computed(() => {
 })
 
 const statusMessage = computed(() => {
+  // Decision prompts describe a LIVE round — never leak a stale turn/roulette
+  // prompt onto the finished screen (the settlement modal is up; a lingering
+  // "INCOMING ROULETTE" or "YOUR TURN" would argue with it and mislead an
+  // agent reading the ticker).
+  if (gameStatus.value !== 'playing') return ''
   if (mpStore.pendingDrawnPlayableCard && isMyTurn.value) {
     return 'DREW A PLAYABLE CARD — PLAY IT OR PASS'
-  }
-  if (isMyTurn.value && turnState.value === 'WAITING_FOR_ACTION') {
-    return 'YOUR TURN — PLAY OR TAP THE DECK TO DRAW'
   }
   if (turnState.value === 'STACKING_SKIP') {
     return isMyTurn.value
       ? `SKIP STACK +${mpStore.skipStack} — PLAY SKIPS TO COUNTER OR ACCEPT`
       : `OPPONENT FACES ${mpStore.skipStack} SKIP TOKEN(S)`
+  }
+  // A pending draw stack outranks the generic turn prompt: you must eat or
+  // stack higher, not "play or draw".
+  if (drawStack.value > 0 && isMyTurn.value && topCard.value?.type === 'wildReverseDraw4' && mpStore.gamePlayers.length === 2) {
+    // 2p WRD4 bounce: playing it alone (odd chain) reverses direction and the
+    // +4 comes right back to you — say so or it reads as a UI bug.
+    return 'REVERSE BOUNCE: THE +4 CAME BACK TO YOU'
+  }
+  if (drawStack.value > 0 && isMyTurn.value) return `WARNING: DRAW ${drawStack.value} OR STACK HIGHER!`
+  if (drawStack.value > 0 && !isMyTurn.value) return `DRAW STACK: +${drawStack.value} PENDING`
+  if (isMyTurn.value && turnState.value === 'WAITING_FOR_ACTION') {
+    return 'YOUR TURN — PLAY OR TAP THE DECK TO DRAW'
   }
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && isMyTurn.value) return 'SELECT PLAYER TO SWAP HANDS'
   if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP' && !isMyTurn.value) return 'OPPONENT IS CHOOSING SWAP TARGET...'
@@ -524,8 +539,6 @@ const statusMessage = computed(() => {
     const target = (currentGame.value?.roulette_target_color || currentColor.value).toUpperCase()
     return isMyTurn.value ? `DANGER: SEEKING ${target}` : `${currentPlayerName.value} SEEKING ${target}...`
   }
-  if (drawStack.value > 0 && isMyTurn.value) return `WARNING: DRAW ${drawStack.value} OR STACK HIGHER!`
-  if (drawStack.value > 0 && !isMyTurn.value) return `DRAW STACK: +${drawStack.value} PENDING`
   return ''
 })
 

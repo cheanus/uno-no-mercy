@@ -64,6 +64,8 @@ export interface SnapshotPlayer {
     isEliminated: boolean
     connected: boolean
     calledUno: boolean
+    /** Why the seat left the round: mercy-rule bust (>=25 cards) or a host kick. Present only once eliminated. */
+    eliminatedReason?: 'mercy' | 'kicked'
 }
 
 export interface PersonalView {

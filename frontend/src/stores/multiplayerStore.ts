@@ -104,8 +104,14 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     })
 
     // One in-flight optimistic intent: remember the pre-mutation view so a
-    // server rejection can roll the render back.
-    let pendingIntent: { id: string; prevView: PersonalView | null } | null = null
+    // server rejection can roll the render back. `sentSeq` guards the rollback
+    // against newer snapshots that landed while the intent was in flight.
+    let pendingIntent: { id: string; prevView: PersonalView | null; sentSeq: number } | null = null
+
+    // The most recent intent rejection (code + label). Cleared by the next
+    // snapshot. The MCP layer reads this after awaiting settlement so a
+    // rejected move surfaces to the agent instead of silently no-opping.
+    const lastIntentError = ref<{ code: string; text: string } | null>(null)
 
     // --- Analytics clocks (never affect gameplay) ---
     // STARTED only fires on a real deal (never a reconnect); the player count
@@ -169,6 +175,17 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
             id: p.userId, game_id: roomCodeRef.value ?? '', user_id: p.userId, name: p.name,
             hand: [], seat_order: i, is_eliminated: false, has_called_uno: false, score: 0, joined_at: '',
         }))
+    })
+
+    // Why each eliminated seat left (mercy bust vs host kick), straight from
+    // the snapshot. Settlements and the MCP layer use this to tell "won by
+    // emptying the hand" apart from "busted at 25 cards".
+    const eliminatedReasons = computed<Record<string, 'mercy' | 'kicked'>>(() => {
+        const out: Record<string, 'mercy' | 'kicked'> = {}
+        for (const p of view.value?.players ?? []) {
+            if (p.isEliminated && p.eliminatedReason) out[p.userId] = p.eliminatedReason
+        }
+        return out
     })
 
     const myPlayer = computed(() => gamePlayers.value.find(p => p.user_id === myUserId.value) ?? null)
@@ -260,6 +277,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 view.value = msg.game
                 pendingIntent = null
                 actionInProgress.value = false
+                lastIntentError.value = null
                 if (msg.game.you && msg.game.you.hand.length > mpStats.value.peakCards) {
                     mpStats.value.peakCards = msg.game.you.hand.length
                 }
@@ -339,6 +357,13 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         break
                     case 'YOU_DREW':
                         mpStats.value.drawsTaken++
+                        // Drawing a card clears the MERCY call server-side
+                        // (hasCalledUno resets with the hand) — say so, or a
+                        // player who called then ate a penalty thinks they're
+                        // still protected.
+                        if (view.value?.players.some(p => p.userId === myUserId.value && p.calledUno)) {
+                            shout('MERCY call reset — drawing cards clears it')
+                        }
                         break
                     case 'ROULETTE_DRAW':
                         // House rule: revealed face-up for the whole table — pace
@@ -422,11 +447,28 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 if (msg.code === 'need-players') {
                     error.value = 'Need at least 2 connected players to start'
                 }
-                if (msg.intentId && pendingIntent?.id === msg.intentId) {
-                    // Server refused the intent — roll the optimistic render back.
-                    view.value = pendingIntent.prevView
-                    pendingIntent = null
+                if (msg.intentId) {
+                    // ANY rejection settles the in-flight intent — the action
+                    // guard must release even when the intent carried no
+                    // optimistic echo (DRAW / PASS_TURN / CALL_UNO / …),
+                    // otherwise the client wedges and every later action
+                    // silently no-ops (a real stuck-state in the wild).
                     actionInProgress.value = false
+                    lastIntentError.value = {
+                        code: msg.code,
+                        text: msg.code === 'invalid-intent' ? 'The server rejected the move — the local state was stale' : msg.code,
+                    }
+                    if (pendingIntent?.id === msg.intentId) {
+                        // Roll the optimistic echo back ONLY if no newer
+                        // snapshot landed meanwhile — otherwise the view is
+                        // already the fresher truth and restoring prevView
+                        // would resurrect a stale one (the source of
+                        // "my turn" ghosts that the server had moved past).
+                        if (lastSeq === pendingIntent.sentSeq && pendingIntent.prevView) {
+                            view.value = pendingIntent.prevView
+                        }
+                        pendingIntent = null
+                    }
                 }
                 if (msg.code === 'room-not-found') {
                     try { localStorage.removeItem(STORED_ROOM_KEY) } catch { /* noop */ }
@@ -531,7 +573,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     function sendIntent(action: IntentAction, opts: { optimistic?: (v: PersonalView) => void } = {}) {
         const id = `i${++intentN}`
         if (opts.optimistic && view.value) {
-            pendingIntent = { id, prevView: JSON.parse(JSON.stringify(view.value)) }
+            pendingIntent = { id, prevView: JSON.parse(JSON.stringify(view.value)), sentSeq: lastSeq }
             opts.optimistic(view.value)
         }
         sendMsg({ t: 'intent', id, action })
@@ -551,6 +593,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         lastSeq = 0
         pendingIntent = null
         actionInProgress.value = false
+        lastIntentError.value = null
         suppressDiscardSlam.value = false
         opponentLeft.value = false
         eliminationOrder.value = []
@@ -799,32 +842,46 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     }
 
     // House rule: stop the skip-stack chain — the server consumes one skip
-    // token and passes the rest down the line.
+    // token and passes the rest down the line. Gated + flagged like the other
+    // intents so callers (UI, MCP) get a uniform settlement signal.
     async function acceptSkipStack(): Promise<void> {
+        if (!isMyTurn.value || actionInProgress.value) return
+        actionInProgress.value = true
         sendIntent({ kind: 'ACCEPT_SKIP_STACK' })
     }
 
     async function swapHands(targetUserId: string) {
+        if (!isMyTurn.value || actionInProgress.value) return
+        actionInProgress.value = true
         mpStats.value.swapsMade++
         sendIntent({ kind: 'SWAP_HANDS', targetUserId })
     }
 
     async function setRouletteColor(color: CardColor) {
+        if (!isMyTurn.value || actionInProgress.value) return
+        actionInProgress.value = true
         sendIntent({ kind: 'SET_ROULETTE_COLOR', color })
     }
 
     // House rule: the dealer names the colour for a wild opening discard.
     async function chooseDealerWildColor(color: CardColor) {
+        if (!isMyTurn.value || actionInProgress.value) return
+        actionInProgress.value = true
         sendIntent({ kind: 'CHOOSE_DEALER_WILD_COLOR', color })
     }
 
     // Decline the freshly drawn playable card — the turn passes.
     async function passTurn() {
-        if (!pendingDrawnPlayableCard.value) return
+        if (!pendingDrawnPlayableCard.value || actionInProgress.value) return
+        actionInProgress.value = true
         sendIntent({ kind: 'PASS_TURN' })
     }
 
+    // MERCY is callable off-turn (a catch window stays open until the next
+    // player starts their turn) — no isMyTurn gate. Still flagged so the MCP
+    // can await the server's verdict instead of guessing.
     async function callUno() {
+        actionInProgress.value = true
         sendIntent({ kind: 'CALL_UNO' })
     }
 
@@ -841,6 +898,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         opponent,
         opponents,
         eliminatedIds,
+        eliminatedReasons,
         playersLeft,
         myPlacement,
         selfEliminated,
@@ -853,6 +911,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         opponentLeft,
         realtimeStatus,
         actionInProgress,
+        lastIntentError,
         suppressDiscardSlam,
         pendingDrawnPlayableCard,
         rouletteReveal,

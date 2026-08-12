@@ -648,7 +648,7 @@ export class GameRoomDO {
                 // Mid-game, a kick is a forced elimination — the seat can't return.
                 await this.loadGame()
                 if (this.game && this.roomStatus() === 'playing') {
-                    const events = forceEliminate(this.game, msg.userId)
+                    const events = forceEliminate(this.game, msg.userId, 'kicked')
                     if (events) await this.broadcastGame(events)
                 }
                 return

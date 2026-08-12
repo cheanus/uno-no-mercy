@@ -137,6 +137,8 @@ const props = defineProps<{
   notice?: string | null
   /** The viewer was knocked out and watched the round end. */
   isSpectator?: boolean
+  /** Why the viewer is out: busted at 25 cards (mercy) or a host kick. Null when the round ended another way. */
+  eliminationReason?: 'mercy' | 'kicked' | null
   /** Knock-out placement, e.g. 3 of totalPlayers = "OUT 3RD OF 5". */
   placement?: number | null
   totalPlayers?: number
@@ -185,6 +187,10 @@ function ordinal(n: number): string {
 
 const stampSub = computed(() => {
   if (props.isWinner) return 'NO MERCY DEALT'
+  // Distinguish the two ways of leaving the round: busting at 25 cards vs
+  // being removed. Both leave an empty hand, so this is the only tell.
+  if (props.eliminationReason === 'mercy') return 'BUSTED AT 25 CARDS'
+  if (props.eliminationReason === 'kicked') return 'REMOVED FROM THE TABLE'
   if (props.isSpectator && props.placement && props.totalPlayers) {
     return `OUT ${ordinal(props.placement)} OF ${props.totalPlayers}`
   }
