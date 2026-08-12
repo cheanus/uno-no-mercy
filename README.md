@@ -155,7 +155,7 @@ npx wrangler pages deploy frontend/dist --project-name uno-no-mercy --branch min
 ```bash
 cd game-server
 pnpm deploy         # wrangler deploy (needs wrangler login / CLOUDFLARE_API_TOKEN)
-curl https://uno-game-server.lin-pyw.workers.dev/health
+curl https://uno.workers.cheanus.cn/health
 ```
 
 `/health` fields: `resultsPersistence` reflects the `SUPABASE_SERVICE_KEY`

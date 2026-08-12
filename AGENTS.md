@@ -54,7 +54,7 @@ Env: `frontend/.env` (copy `.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_
 
 Deploy (fork-specific — nothing is auto-deployed; the repo has no GitHub connection, deploys are manual CLI):
 - **Frontend → Pages:** `cd frontend && pnpm build`, then from the repo ROOT (so the root-level `functions/` gets bundled): `npx wrangler pages deploy frontend/dist --project-name uno-no-mercy --branch mine`. The Pages project's production branch is `mine` (NOT `main`) — deploying without `--branch` follows the current git branch and lands on a branch alias instead of the production URL. Custom domain: `uno.caveallegory.cn` (CNAME at Tencent DNS → `uno-no-mercy-ecd.pages.dev`; Pages provisions its own certificate, no interaction with the Let's Encrypt wildcard on the Tencent server).
-- **Worker → Cloudflare:** `cd game-server && pnpm deploy` (needs `wrangler login` or `CLOUDFLARE_API_TOKEN`), then smoke-check `curl https://uno-game-server.lin-pyw.workers.dev/health`.
+- **Worker → Cloudflare:** `cd game-server && pnpm deploy` (needs `wrangler login` or `CLOUDFLARE_API_TOKEN`), then smoke-check `curl https://uno.workers.cheanus.cn/health`.
 - **Every new frontend origin must be added to the worker's `corsOrigin` allowlist** (`game-server/src/index.ts`) and the worker redeployed — browsers reject worker calls with `Failed to fetch` otherwise. The Pages project subdomain carries a random `-ecd` suffix that matches no upstream pattern, and edge propagation means the new `Access-Control-Allow-Origin` header can lag the deploy by a minute.
 
 ## Code Conventions & Common Patterns
