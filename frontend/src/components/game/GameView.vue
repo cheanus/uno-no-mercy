@@ -177,7 +177,7 @@
     />
 
     <GameOverModal
-      v-if="store.gameState === 'GAME_OVER'"
+      v-if="showGameOver"
       :is-winner="isWinner"
       :winner-name="getWinnerName()"
       :opponent-name="opponentDisplayName"
@@ -489,6 +489,22 @@ watch(() => store.gameState, (now, prev) => {
   }
 })
 
+// Hold the game-over modal back a beat so the final card's throw + landing
+// (and the winner's hand emptying) are actually visible on the table — the
+// modal used to pop in the same frame as the last card. Cleared on rematch
+// or lobby return (gameState leaves GAME_OVER).
+const GAME_OVER_REVEAL_DELAY_MS = 1600
+const showGameOver = ref(false)
+let gameOverRevealTimer: ReturnType<typeof setTimeout> | null = null
+watch(() => store.gameState, (state) => {
+  if (gameOverRevealTimer) { clearTimeout(gameOverRevealTimer); gameOverRevealTimer = null }
+  if (state === 'GAME_OVER') {
+    gameOverRevealTimer = setTimeout(() => { showGameOver.value = true }, GAME_OVER_REVEAL_DELAY_MS)
+  } else {
+    showGameOver.value = false
+  }
+})
+
 // Animate a single card being dealt to a player
 async function animateSingleCardDeal(playerId: string, _card: any): Promise<void> {
   const deckEl = document.querySelector('.draw-station .card-pile') as HTMLElement
@@ -520,10 +536,13 @@ function triggerDrawAnimation(playerId: string, count: number) {
     const deckEl = document.querySelector('.draw-station .card-pile') as HTMLElement | null
     if (!deckEl) return
 
-    // Use composable for staggered draw animation
+    // Use composable for staggered draw animation. Opponent draws land ABOVE
+    // the chip so the face-down cards don't cover the hand-count badge — a
+    // penalty draw should read as the number climbing, not a card hiding it.
     animateDrawCardsStaggered(deckEl, targetEl, count, {
         duration: 0.4,
-        staggerDelay: 0.15
+        staggerDelay: 0.15,
+        landOffset: playerId === myPlayerId ? undefined : { y: -56 },
     })
 }
 

@@ -694,8 +694,29 @@ export function penalizeUnoDraws(s: EngineState, playerId: string, count: number
 }
 
 /**
- * Draw the opening discard and apply its effect as the DEALER's play (house
- * rule). The dealer is a real player — seat `dealerIndex`, the first player's
+ * Flip the opening discard face-up and set the current colour. The card's
+ * effect is deliberately NOT applied here — hosts may stall between the flip
+ * and applyFirstDiscardEffect so the table gets a beat to read the opening
+ * card before a stack/skip/swap lands on it.
+ */
+export function flipFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = Math.random): Card | undefined {
+    const firstCard = drawCardFromDeck(s, ev, rng)
+    if (!firstCard) return undefined
+
+    s.discardPile.push(firstCard)
+    if (firstCard.type === 'number') {
+        s.currentColor = firstCard.color
+    } else if (firstCard.color === 'wild' && firstCard.type !== 'wildColorRoulette') {
+        s.currentColor = 'wild'
+    } else {
+        s.currentColor = firstCard.color
+    }
+    return firstCard
+}
+
+/**
+ * Apply the opening discard's effect as the DEALER's play (house rule). The
+ * dealer is a real player — seat `dealerIndex`, the first player's
  * (seat 0) previous seat in the default counter-clockwise order — so every card
  * type resolves exactly like a mid-game play, wilds included (no re-flip):
  *  - numbers: 0 rotates every hand; 7 makes the DEALER pick a player and swap
@@ -713,13 +734,10 @@ export function penalizeUnoDraws(s: EngineState, playerId: string, count: number
  *    "no dump" for the opener; seat 0 plays onto its colour;
  *  - wildColorRoulette: seat 0 is the victim — names the colour and draws.
  */
-export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = Math.random): Card | undefined {
-    const firstCard = drawCardFromDeck(s, ev, rng)
-    if (!firstCard) return undefined
+export function applyFirstDiscardEffect(s: EngineState, firstCard: Card | undefined, ev: EngineEvent[]): void {
+    if (!firstCard) return
 
-    s.discardPile.push(firstCard)
     if (firstCard.type === 'number') {
-        s.currentColor = firstCard.color
         if (firstCard.value === 0) {
             // Dealer plays a 0: every real player passes their hand down.
             rotateActiveHands(s, ev)
@@ -738,12 +756,10 @@ export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = M
         // Dealer names the colour for wild draws (roulette colour is chosen by
         // the victim later). Turn sits on the dealer until the colour resolves
         // (resolveDealerWildColor then seats the player facing the stack).
-        s.currentColor = 'wild'
         s.currentPlayerIndex = s.dealerIndex
         s.turnState = 'CHOOSING_DEALER_WILD_COLOR'
         return
     }
-    s.currentColor = firstCard.color
 
     switch (firstCard.type) {
         case 'skip':
@@ -784,6 +800,17 @@ export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = M
         default:
             return
     }
+}
+
+/**
+ * Draw the opening discard and apply its effect as the DEALER's play (house
+ * rule) in one go. Hosts that want a readable beat between the flip and the
+ * effect call flipFirstDiscard + applyFirstDiscardEffect separately instead.
+ */
+export function drawFirstDiscard(s: EngineState, ev: EngineEvent[], rng: Rng = Math.random): Card | undefined {
+    const firstCard = flipFirstDiscard(s, ev, rng)
+    applyFirstDiscardEffect(s, firstCard, ev)
+    return firstCard
 }
 
 /**

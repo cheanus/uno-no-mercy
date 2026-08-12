@@ -157,15 +157,19 @@ export function useCardAnimations() {
         deckEl: HTMLElement,
         targetEl: HTMLElement,
         count: number,
-        options: { staggerDelay?: number } & AnimationOptions = {},
+        options: { staggerDelay?: number; landOffset?: { x?: number; y?: number } } & AnimationOptions = {},
         onEachComplete?: (index: number) => void
     ): void {
         const deckRect = deckEl.getBoundingClientRect()
         const targetRect = targetEl.getBoundingClientRect()
         const staggerDelay = options.staggerDelay ?? 0.12
+        // Opponent draws land ABOVE their chip (y < 0) so the face-down cards
+        // stack clear of the hand-count badge — the count stays visible.
+        const landX = options.landOffset?.x ?? 0
+        const landY = options.landOffset?.y ?? 0
 
-        const targetLeft = targetRect.left + targetRect.width / 2 - 30
-        const targetTop = targetRect.top + targetRect.height / 2 - 42
+        const targetLeft = targetRect.left + targetRect.width / 2 - 30 + landX
+        const targetTop = targetRect.top + targetRect.height / 2 - 42 + landY
 
         for (let i = 0; i < count; i++) {
             const cardEl = createCardBackElement()

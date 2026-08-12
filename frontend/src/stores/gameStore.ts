@@ -27,15 +27,19 @@ export const useGameStore = defineStore('game', () => {
     //                      anaemic even when "snappier" by the stopwatch.
     const TIMINGS = {
         // --- BOT_DELAYS (pure dead time) ---
-        botThink: 1100,                 // turn-start -> bot acts (was 2000)
-        botRouletteColorPick: 600,      // bot picks roulette target color (was 1500)
+        botThink: 1600,                 // turn-start -> bot acts (was 2000 -> 1100)
+        botSwapThink: 2800,             // swap card lands -> bot picks a target (needs
+                                        // longer: the human must register their own hand
+                                        // before it's exchanged)
+        botRouletteColorPick: 900,      // bot picks roulette target color (was 1500 -> 600)
 
         // --- COMPREHENSION_STALLS (human reads the moment) ---
+        openingDiscardStall: 1400,      // opening card flipped -> its effect resolves
         drawStaggerPenalty: 200,        // per card when human eats a +N stack (was 250 -> 90 too fast, restored drama)
-        drawnPlayableAutoPlay: 750,     // pause to read the drawn card before it auto-plays (was 1000 -> 400 too fast)
-        rouletteSpin: 520,              // between roulette card reveals — the most dramatic beat (was 800 -> 320 too fast)
-        rouletteSafeStall: 1100,        // "Safe!" pause — relief should breathe (was 1500 -> 600 too fast)
-        rouletteEliminatedStall: 1500,  // mercy-elimination during roulette — emotional landing (was 1000 -> 400 way too fast)
+        drawnPlayableAutoPlay: 1400,    // pause to read the drawn card before it auto-plays (was 1000 -> 400 -> 750)
+        rouletteSpin: 600,              // between roulette card reveals — the most dramatic beat (was 800 -> 320 -> 520)
+        rouletteSafeStall: 1600,        // "Safe!" pause — relief should breathe (was 1500 -> 600 -> 1100)
+        rouletteEliminatedStall: 2100,  // mercy-elimination during roulette — emotional landing (was 1000 -> 400 -> 1500)
     } as const
 
     // --- State ---
@@ -372,25 +376,36 @@ export const useGameStore = defineStore('game', () => {
 
         if (myGen !== dealGeneration) return
 
-        // Deal the first discard and apply its effect per UNO rules. A wild
-        // opening card parks the dealer (seat 1, the bot) on a colour choice —
-        // resolved right below so the turn lands on the human facing the stack.
+        // Deal the first discard: flip it face-up, then give the table a beat
+        // to read the opening card before its effect (stack/skip/swap/roulette)
+        // resolves. Previously the flip and the effect landed in the same frame
+        // — the first player was already staring at a +4 stack before they'd
+        // registered what the opening card was.
         const ev: EngineEvent[] = []
-        engine.drawFirstDiscard(engineState, ev, hostRng)
+        const firstCard = engine.flipFirstDiscard(engineState, ev, hostRng)
+        if (myGen !== dealGeneration) return
+        applyEvents(ev)
+
+        // Dealing complete — the opening card sits on the pile; the stall lets
+        // it register before any effect fires.
+        isDealing.value = false
+        await new Promise(resolve => setTimeout(resolve, TIMINGS.openingDiscardStall))
+        if (myGen !== dealGeneration) return
+
+        const effectEv: EngineEvent[] = []
+        engine.applyFirstDiscardEffect(engineState, firstCard, effectEv)
         if (turnState.value === 'CHOOSING_DEALER_WILD_COLOR') {
             const dealer = players.value[dealerIndex.value]
             if (dealer) {
                 engine.resolveDealerWildColor(engineState, chooseBotColor(dealer))
-                applyEvents(ev)
+                applyEvents(effectEv)
             }
         } else {
-            applyEvents(ev)
+            applyEvents(effectEv)
         }
 
-        // Dealing complete. The opening discard may have parked a first-action
-        // on the dealer or victim (7-swap / roulette) — keep those; only a plain
-        // DEALING state resolves to WAITING_FOR_ACTION.
-        isDealing.value = false
+        // A plain opening (no first-action parked on the dealer or victim)
+        // resolves to the human's WAITING_FOR_ACTION turn.
         if (turnState.value === 'DEALING') turnState.value = 'WAITING_FOR_ACTION'
 
     }
@@ -595,7 +610,13 @@ export const useGameStore = defineStore('game', () => {
                         return
                     }
                     const colorToPick = chooseBotColor(p)
-                    playerActionPlayCard(card, colorToPick)
+                    setTimeout(() => {
+                        if (p?.isEliminated || gameState.value === 'GAME_OVER') {
+                            if (gameState.value !== 'GAME_OVER') advanceTurn()
+                            return
+                        }
+                        playerActionPlayCard(card, colorToPick)
+                    }, TIMINGS.drawnPlayableAutoPlay)
                     return
                 }
                 if (p.isBot) {
@@ -818,6 +839,16 @@ export const useGameStore = defineStore('game', () => {
 
         // If it's a bot's turn OR bot is forced to act (Roulette)
         if (player?.isBot) {
+            // A bot hand-swap gets a longer, dedicated beat: the human must
+            // register their own hand BEFORE it gets exchanged. The status
+            // ticker shows "BOT IS CHOOSING SWAP TARGET..." through it.
+            if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP') {
+                setTimeout(() => {
+                    if (gameState.value !== 'PLAYING') return
+                    if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP') executeBotSwap()
+                }, TIMINGS.botSwapThink)
+                return
+            }
             // Debounce slightly to prevent rapid-fire on same turn
             setTimeout(() => {
                 // Re-check conditions after delay (game might have ended or state changed)
@@ -826,9 +857,7 @@ export const useGameStore = defineStore('game', () => {
                     turnState.value !== 'ROULETTE_DRAWING' &&
                     turnState.value !== 'CHOOSING_ROULETTE_COLOR') return
 
-                if (turnState.value === 'CHOOSING_PLAYER_TO_SWAP') {
-                    executeBotSwap()
-                } else if (turnState.value === 'CHOOSING_ROULETTE_COLOR') {
+                if (turnState.value === 'CHOOSING_ROULETTE_COLOR') {
                     executeBotRouletteChoice()
                 } else {
                     executeBotTurn()

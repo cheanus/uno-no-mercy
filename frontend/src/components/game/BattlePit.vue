@@ -56,7 +56,7 @@
             v-for="(c, i) in rouletteReveal"
             :key="c.id"
             :card="c"
-            :size="{ width: 40, height: 56 }"
+            :size="revealCardSize"
             class="reveal-card"
             :class="{ 'reveal-last': i === rouletteReveal.length - 1 }"
           />
@@ -123,6 +123,13 @@ const props = defineProps<{
 
 const { isMobile } = useScreenSize()
 const drawHintText = computed(() => (isMobile.value ? 'TAP TO DRAW' : 'CLICK TO DRAW'))
+
+// Roulette reveal cards: bigger than the old 40x56 so the whole table can
+// read each face-up draw; slightly smaller on phones so a long spin still
+// fits the pit width.
+const revealCardSize = computed(() =>
+  isMobile.value ? { width: 44, height: 62 } : { width: 50, height: 70 },
+)
 
 const mercyPct = computed(() => {
   if (props.myCardCount === undefined) return 0

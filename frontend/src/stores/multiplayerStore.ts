@@ -206,8 +206,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     // DOM setTimeout returns a number; vitest runs the same app TS project.
     let rouletteRevealTimer: number | null = null
     let rouletteRevealDraining = false
-    const ROULETTE_REVEAL_STEP_MS = 450
-    const ROULETTE_REVEAL_HOLD_MS = 1400
+    const ROULETTE_REVEAL_STEP_MS = 550
+    const ROULETTE_REVEAL_HOLD_MS = 2400
 
     function pumpRouletteReveal() {
         const card = rouletteRevealQueue.value.shift()

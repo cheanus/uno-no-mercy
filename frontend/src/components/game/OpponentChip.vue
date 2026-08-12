@@ -22,7 +22,7 @@
       </span>
       <span v-if="isDisconnected && !isEliminated" class="card-count dc-text">DISCONNECTED</span>
       <span v-else-if="isEliminated" class="card-count eliminated-text">OUT</span>
-      <span v-else class="card-count">{{ cardCount }} {{ displayLabel }}</span>
+      <span v-else :key="'count-' + countPopKey" class="card-count" :class="{ 'grow-pop': countPopKey > 0 }">{{ cardCount }} {{ displayLabel }}</span>
     </div>
     <button
       v-if="canVoiceMute"
@@ -51,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps<{
   name: string
@@ -71,6 +71,14 @@ const props = defineProps<{
 }>()
 
 defineEmits<{ click: []; kick: []; voiceMute: [] }>()
+
+// Pop the count when the hand GROWS (penalty draws): the keyed remount
+// replays the CSS animation per card, so a big stack reads as the number
+// climbing. Shrinks don't pop.
+const countPopKey = ref(0)
+watch(() => props.cardCount, (now, prev) => {
+  if (now > (prev ?? 0)) countPopKey.value++
+})
 
 // Explicit label (e.g. multiplayer's "INTEL") wins; otherwise pluralize.
 const displayLabel = computed(() => props.countLabel ?? (props.cardCount === 1 ? 'card' : 'cards'))

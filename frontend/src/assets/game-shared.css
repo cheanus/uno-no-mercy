@@ -461,6 +461,7 @@
 @media (prefers-reduced-motion: reduce) {
   .opponent-card.selectable { animation: none; }
   .opponent-card .dc-text { animation: none; }
+  .opponent-card .card-count.grow-pop { animation: none; }
 }
 
 .opponent-card .avatar {
@@ -507,6 +508,19 @@
   font-size: var(--text-sm);
   color: var(--color-hazard);
   margin-top: 2px;
+}
+
+/* Hand-count pops when the opponent's hand grows (penalty draws). The view
+   key-remounts the span per growth so the animation replays each card —
+   a big stack reads as the number climbing, not a card hiding it. */
+.opponent-card .card-count.grow-pop {
+  display: inline-block;
+  animation: count-grow-pop 0.45s ease-out;
+}
+@keyframes count-grow-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.5); color: var(--color-alert); }
+  100% { transform: scale(1); }
 }
 
 .opponent-card.active .card-count {

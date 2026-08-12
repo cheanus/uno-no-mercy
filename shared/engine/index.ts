@@ -54,6 +54,8 @@ export {
     finishRouletteTurn,
     penalizeUnoDraws,
     drawFirstDiscard,
+    flipFirstDiscard,
+    applyFirstDiscardEffect,
     resolveDealerWildColor,
 } from './engine'
 

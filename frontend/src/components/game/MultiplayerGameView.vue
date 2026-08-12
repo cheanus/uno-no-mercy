@@ -248,7 +248,7 @@
     </div>
 
     <GameOverModal
-      v-if="gameStatus === 'finished' && !opponentLeft && !showKO"
+      v-if="showGameOverModal && gameStatus === 'finished' && !opponentLeft && !showKO"
       :is-winner="isMpWinner"
       :winner-name="winnerName"
       :opponent-name="opponentDisplayName"
@@ -808,10 +808,13 @@ function triggerOpponentDrawAnimation(targetEl: HTMLElement, count: number) {
   // Play sound once for the draw action
   soundEffects.playCardPick()
 
-  // Use composable for staggered animation (visual only)
+  // Use composable for staggered animation (visual only). Cards land ABOVE
+  // the chip so they never cover the hand-count badge — the number stays
+  // readable as the opponent's hand swells.
   animateDrawCardsStaggered(deckEl, targetEl, count, {
     duration: 0.3,
-    staggerDelay: 0.12
+    staggerDelay: 0.12,
+    landOffset: { y: -56 },
   })
 }
 
@@ -849,6 +852,22 @@ watch(gameStatus, (now, prev) => {
         mode: 'mp',
       })
     }
+  }
+})
+
+// Hold the game-over modal back a beat so the winning card's throw + landing
+// are actually visible on the table — it used to pop the frame the snapshot
+// landed. Cleared on any transition out of 'finished' (rematch, lobby, a
+// thrashing realtime packet reordering the status).
+const GAME_OVER_REVEAL_DELAY_MS = 1600
+const showGameOverModal = ref(false)
+let gameOverRevealTimer: ReturnType<typeof setTimeout> | null = null
+watch(gameStatus, (status) => {
+  if (gameOverRevealTimer) { clearTimeout(gameOverRevealTimer); gameOverRevealTimer = null }
+  if (status === 'finished') {
+    gameOverRevealTimer = setTimeout(() => { showGameOverModal.value = true }, GAME_OVER_REVEAL_DELAY_MS)
+  } else {
+    showGameOverModal.value = false
   }
 })
 
