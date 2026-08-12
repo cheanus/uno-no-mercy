@@ -219,7 +219,7 @@ export function registerMcpTools(pinia: Pinia): void {
         return out
     }
 
-    const opponents = (): Array<{ id: string; name: string; card_count: number | null }> => {
+    const opponents = (): Array<{ id: string; name: string; card_count: number | null; eliminated: boolean }> => {
         if (mode() === 'multi') {
             const meId = mp.myPlayer?.user_id
             return mp.gamePlayers
@@ -228,12 +228,13 @@ export function registerMcpTools(pinia: Pinia): void {
                     id: p.user_id,
                     name: p.name,
                     card_count: Array.isArray(p.hand) ? (p.hand as Card[]).length : null,
+                    eliminated: p.is_eliminated,
                 }))
         }
         if (mode() === 'single') {
             return sp.players
                 .filter((p) => p.id !== HUMAN_ID)
-                .map((p) => ({ id: p.id, name: p.name, card_count: p.hand.length }))
+                .map((p) => ({ id: p.id, name: p.name, card_count: p.hand.length, eliminated: p.isEliminated }))
         }
         return []
     }
@@ -390,6 +391,17 @@ export function registerMcpTools(pinia: Pinia): void {
             current_color: m === 'lobby' ? null : color,
             direction: m === 'multi' ? mp.currentGame?.direction : m === 'single' ? sp.direction : null,
             draw_stack: m === 'lobby' ? 0 : drawStack,
+            // Skip tokens travelling to the current player (STACKING_SKIP) —
+            // decides whether accepting one token is enough vs countering.
+            skip_stack: m === 'multi' ? mp.skipStack : m === 'single' ? sp.skipStack : 0,
+            // Who the agent is — needed to read opponents (their ids are the
+            // server's seat ids) and to target swap_hands sensibly.
+            you:
+                m === 'multi'
+                    ? { id: mp.myPlayer?.user_id ?? null, name: mp.myPlayer?.name ?? null }
+                    : m === 'single'
+                      ? { id: HUMAN_ID, name: 'You' }
+                      : { id: null, name: null },
             // House rule: roulette draws are revealed face-up — public info.
             roulette_reveal: m === 'multi' ? mp.rouletteReveal : m === 'single' ? sp.rouletteReveal : [],
             opponents: opponents(),
@@ -470,6 +482,14 @@ export function registerMcpTools(pinia: Pinia): void {
     const waitForTurn = (timeoutMs: number): Promise<unknown> => {
         const actionable = () => mode() !== 'lobby' && isMyTurn() && !['DEALING', 'ROULETTE_DRAWING'].includes(turnStateOf())
         if (actionable()) return Promise.resolve(buildState())
+        if (mode() === 'lobby') {
+            // Not in a game: the watch below could never fire, so waiting
+            // would just burn the whole timeout. Say so and hand back.
+            return Promise.resolve({
+                ...(buildState() as object),
+                notice: 'Not in a game yet — start_single_player, create_multiplayer_game, or join_multiplayer_game first.',
+            })
+        }
         return new Promise((resolve) => {
             let settled = false
             const stop = watch(
@@ -716,7 +736,8 @@ export function registerMcpTools(pinia: Pinia): void {
         },
         {
             name: 'swap_hands',
-            description: 'After playing a number 7 — a mandatory swap — swap your entire hand with the chosen opponent.',
+            description:
+                'After playing a number 7 — a mandatory swap — swap your entire hand with the chosen opponent. The swap is MUTUAL: the target takes your whole hand, so both sides see each other\'s cards. get_state.your_hand reflects the new hand afterwards.',
             inputSchema: {
                 type: 'object',
                 properties: { target_player_id: { type: 'string' } },

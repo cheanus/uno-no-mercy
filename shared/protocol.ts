@@ -39,6 +39,7 @@ export type GameEvent =
     | { t: 'CARD_PLAYED'; by: string; card: Card; chosenColor?: CardColor }
     | { t: 'MULTI_CARD_PLAYED'; by: string; cards: Card[]; topCardId: string; chosenColor?: CardColor }
     | { t: 'SKIP_STACK_ACCEPTED'; by: string; skippedBy: number }
+    | { t: 'HANDS_SWAPPED'; by: string; target: string }
     | { t: 'YOU_DREW'; cards: Card[] }
     | { t: 'PLAYER_DREW'; playerId: string; count: number }
     | { t: 'ROULETTE_DRAW'; playerId: string; card: Card }

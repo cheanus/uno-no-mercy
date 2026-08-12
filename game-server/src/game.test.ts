@@ -545,3 +545,20 @@ describe('elimination reasons (mercy vs kick)', () => {
         expect(view.players.find(p => p.userId === 'p-0')?.eliminatedReason).toBeUndefined()
     })
 })
+
+describe('HANDS_SWAPPED wire event', () => {
+    it('names both seats when a 7 swaps hands and the hands cross', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('h-a', 'red', 'number', 5), card('h-b', 'blue', 'number', 6)], card('top7', 'red', 'number', 7), 'red', [], { swapInitiatorId: 'p-0' })
+        game.engine.players[1]!.hand = [card('h-c', 'green', 'skip')]
+        game.engine.turnState = 'CHOOSING_PLAYER_TO_SWAP'
+
+        const res = applyIntent(game, 'p-0', { kind: 'SWAP_HANDS', targetUserId: 'p-1' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events).toContainEqual({ t: 'HANDS_SWAPPED', by: 'p-0', target: 'p-1' })
+        // Hands actually crossed — the swap is mutual and visible.
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-c'])
+        expect(game.engine.players[1]!.hand.map(c => c.id).sort()).toEqual(['h-a', 'h-b'])
+    })
+})

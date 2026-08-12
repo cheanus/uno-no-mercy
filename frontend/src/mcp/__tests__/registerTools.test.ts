@@ -74,6 +74,10 @@ interface McpState {
     elimination_reason: string | null
     eliminated: Array<{ id: string; name: string; reason: string | null }>
     your_hand: Card[]
+    skip_stack: number
+    you: { id: string | null; name: string | null }
+    opponents: Array<{ id: string; name: string; card_count: number | null; eliminated: boolean }>
+    notice?: string
     required_action: {
         action: string
         options: {
@@ -307,5 +311,35 @@ describe('wildColorRoulette color ownership', () => {
             you: { userId: 'me', seat: 0, hand: [red5] },
         }) })
         await playing
+    })
+})
+
+describe('state humanization', () => {
+    it('exposes skip_stack, the agent identity, and opponent elimination', async () => {
+        const ws = await joinRoom()
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView({ skipStack: 3 }) })
+
+        const state = (await mcp.callTool('get_state')) as unknown as McpState
+        expect(state.skip_stack).toBe(3)
+        expect(state.you).toEqual({ id: 'me', name: 'TESTER' })
+        expect(state.opponents[0]).toMatchObject({ id: 'opp', name: 'RIVAL', card_count: 7, eliminated: false })
+    })
+
+    it('marks an eliminated opponent so a 0-card hand reads as a knockout, not a win', async () => {
+        const ws = await joinRoom()
+        const v = playingView()
+        v.players[1]!.isEliminated = true
+        v.players[1]!.handCount = 0
+        ws.receive({ t: 'snapshot', seq: 1, game: v })
+
+        const state = (await mcp.callTool('get_state')) as unknown as McpState
+        expect(state.opponents[0]?.eliminated).toBe(true)
+        expect(state.opponents[0]?.card_count).toBe(0)
+    })
+
+    it('wait_for_turn answers immediately in the lobby instead of burning the timeout', async () => {
+        const state = (await mcp.callTool('wait_for_turn')) as unknown as McpState
+        expect(state.notice).toContain('Not in a game yet')
+        expect(state.required_action.action).toBe('start_or_join')
     })
 })

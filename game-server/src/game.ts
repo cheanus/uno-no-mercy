@@ -304,7 +304,15 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             const swapped = engine.swapHands(s, action.targetUserId, ev)
             if (!swapped) return invalid
             statsFor(game, userId).swapsMade++
-            return { ok: true, events: translateEngineEvents(ev) }
+            return {
+                ok: true,
+                events: [
+                    // A 7-swap is mutual knowledge: both sides now hold the
+                    // other's hand, so the wire names both seats openly.
+                    { t: 'HANDS_SWAPPED', by: userId, target: action.targetUserId },
+                    ...translateEngineEvents(ev),
+                ],
+            }
         }
 
         default:

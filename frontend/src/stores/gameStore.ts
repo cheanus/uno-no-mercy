@@ -91,6 +91,14 @@ export const useGameStore = defineStore('game', () => {
 
     const winnerId = ref<string | null>(null)
     const swapInitiatorId = ref<string | null>(null)
+    // Ambient "who did what" feed for the status ticker (swap notices, mercy
+    // resets, …). Mirrors multiplayerStore's lastAction so both views render
+    // one pattern.
+    const lastAction = ref<{ text: string; n: number } | null>(null)
+    let actionN = 0
+    function shout(text: string) {
+        lastAction.value = { text, n: ++actionN }
+    }
     // House rules: skips stacked against the next player (STACKING_SKIP), and
     // the player who initiated a Color Roulette (they draw until a match).
     const skipStack = ref(0)
@@ -324,6 +332,7 @@ export const useGameStore = defineStore('game', () => {
         pendingDealCard.value = null
         pendingDrawnPlayCard.value = null
         swapInitiatorId.value = null
+        lastAction.value = null
         skipStack.value = 0
         gameStartTime.value = Date.now()
 
@@ -702,9 +711,16 @@ export const useGameStore = defineStore('game', () => {
         const invokerId = swapInitiatorId.value
         const ev: EngineEvent[] = []
         const swapped = engine.swapHands(engineState, targetPlayerId, ev)
-        if (swapped && invokerId) {
-            const s = playerStats.value[invokerId]
-            if (s) s.swapsMade++
+        if (swapped) {
+            if (invokerId) {
+                const s = playerStats.value[invokerId]
+                if (s) s.swapsMade++
+            }
+            // A 7-swap hands each side the other's entire hand — say so, or
+            // the sudden hand change reads as a draw or a glitch.
+            const invoker = players.value.find(p => p.id === invokerId)
+            const targetName = players.value.find(p => p.id === targetPlayerId)?.name ?? 'PLAYER'
+            shout(invoker?.isBot ? `${invoker.name} 与你交换了手牌` : `你与 ${targetName} 交换了手牌`)
         }
         applyEvents(ev)
     }
@@ -984,6 +1000,7 @@ export const useGameStore = defineStore('game', () => {
         actionInProgress,
         suppressDiscardSlam,
         lastPlay,
+        lastAction,
         playerStats,
         initializeGame,
         drawCardFromDeck,

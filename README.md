@@ -228,7 +228,9 @@ The agent plays in a loop:
   "current_color": "green",
   "direction": 1,
   "draw_stack": 0,
-  "opponents": [ { "id": "p-1", "name": "Terminator", "card_count": 5 } ],
+  "skip_stack": 0,
+  "you":           { "id": "p-0", "name": "You" },
+  "opponents": [ { "id": "p-1", "name": "Terminator", "card_count": 5, "eliminated": false } ],
   "required_action": {
     "action": "play_or_draw",
     "options": {

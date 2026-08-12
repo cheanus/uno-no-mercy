@@ -53,6 +53,7 @@
       :message-style="messageStyle"
       :turn-label="turnLabel"
       :turn-is-mine="isMyTurn"
+      :action-text="actionFeed"
     />
 
     <!-- Main Game Table "The Pit" -->
@@ -425,6 +426,17 @@ const turnLabel = computed(() => {
   return name && name !== 'Unknown' ? `${name.toUpperCase()}'S TURN` : "OPPONENT'S TURN"
 })
 
+// Transient "who did what" feed (swap notices, mercy resets) — same pattern
+// as MultiplayerGameView's action feed off the multiplayer store.
+const actionFeed = ref('')
+let actionFeedTimer: ReturnType<typeof setTimeout> | null = null
+watch(() => store.lastAction, (a) => {
+  if (!a?.text) return
+  actionFeed.value = a.text
+  if (actionFeedTimer) clearTimeout(actionFeedTimer)
+  actionFeedTimer = setTimeout(() => { actionFeed.value = '' }, 2600)
+})
+
 // Animation Handling
 const playerHandRef = ref<HTMLElement | null>(null)
 const opponentRefs = ref<Record<string, HTMLElement>>({})
@@ -465,6 +477,7 @@ watch(() => store.isDealing, async (dealing) => {
 onUnmounted(() => {
   music.stop()
   killAllFlyingCards()
+  if (actionFeedTimer) clearTimeout(actionFeedTimer)
 })
 
 // Duck the music when the game ends so the modal entrance + win/loss

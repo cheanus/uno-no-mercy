@@ -255,6 +255,20 @@ describe('intent rejection handling', () => {
         expect(mp.currentGame?.current_player_id).toBe('opp')
     })
 
+    it('shouts who swapped hands with whom', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        // The opponent played a 7 and swapped with us.
+        ws.receive({ t: 'event', seq: 3, ev: { t: 'HANDS_SWAPPED', by: 'opp', target: 'me' } })
+        expect(mp.lastAction?.text).toBe('RIVAL 与你交换了手牌')
+
+        // We initiated the swap back.
+        ws.receive({ t: 'event', seq: 4, ev: { t: 'HANDS_SWAPPED', by: 'me', target: 'opp' } })
+        expect(mp.lastAction?.text).toBe('你与 RIVAL 交换了手牌')
+    })
+
     it('announces that drawing a card resets a prior MERCY call', async () => {
         const mp = useMultiplayerStore()
         const ws = await joinRoom(mp)

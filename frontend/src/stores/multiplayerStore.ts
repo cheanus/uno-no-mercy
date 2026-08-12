@@ -355,6 +355,18 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                     case 'SKIP_STACK_ACCEPTED':
                         shout(`${playerName(ev.by)} took ${ev.skippedBy} skip(s)`)
                         break
+                    case 'HANDS_SWAPPED':
+                        // A 7-swap hands each side the other's entire hand —
+                        // name both seats so nobody mistakes the sudden hand
+                        // change for a draw or a glitch.
+                        if (ev.by === myUserId.value) {
+                            shout(`你与 ${playerName(ev.target)} 交换了手牌`)
+                        } else if (ev.target === myUserId.value) {
+                            shout(`${playerName(ev.by)} 与你交换了手牌`)
+                        } else {
+                            shout(`${playerName(ev.by)} swapped hands with ${playerName(ev.target)}`)
+                        }
+                        break
                     case 'YOU_DREW':
                         mpStats.value.drawsTaken++
                         // Drawing a card clears the MERCY call server-side
