@@ -104,6 +104,12 @@ describe('roulette turn ownership after a bot victim draws', () => {
             { id: 'd-3', color: 'red', type: 'number', value: 3 },
         ]
 
+        // The play takes the human to 1 card; declare UNO up front so the
+        // ~70% bot-catch window (real Math.random in openCatchWindow) can't
+        // interleave penalty draws into the spin and strangle the match card —
+        // which left rouletteTargetColor stuck set (pre-existing flake).
+        store.hasCalledUno = { 'p-0': true }
+
         store.playerActionPlayCard(roulette)
         await nextTick() // watcher fires, schedules the bot's think
         // botThink (1100) -> color pick (600) -> spin draws (520 ea) -> match stall (1100)

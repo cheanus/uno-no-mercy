@@ -482,6 +482,43 @@ describe('playCard', () => {
         expect(s.gameState).toBe('GAME_OVER')
     })
 
+    it('wins when a 7 is the last card — no swap state, a later swap is a no-op', () => {
+        const seven = card('c-7', 'red', 'number', 7)
+        const s = makeState({
+            players: [player('p-0', 'You', [seven]), player('p-1', 'Bot', [card('c-1', 'blue', 'number', 1)])],
+        })
+
+        const res = playCard(s, 'p-0', 'c-7')
+
+        expect(res.ok).toBe(true)
+        expect(s.winnerId).toBe('p-0')
+        expect(s.gameState).toBe('GAME_OVER')
+        // A finished game must never be stranded in the swap flow — the picker
+        // would resolve a meaningless hand exchange after the winner is set.
+        expect(s.turnState).toBe('WAITING_FOR_ACTION')
+        expect(s.swapInitiatorId).toBeNull()
+        const ev: EngineEvent[] = []
+        expect(swapHands(s, 'p-1', ev)).toBe(false)
+        expect(s.players[1]!.hand.length).toBe(1)
+    })
+
+    it('wins when a 0 is the last card — the rotation never runs', () => {
+        const zero = card('c-0', 'red', 'number', 0)
+        const s = makeState({
+            players: [player('p-0', 'You', [zero]), player('p-1', 'Bot', [card('c-1', 'blue', 'number', 1), card('c-2', 'green', 'number', 2)])],
+        })
+
+        const res = playCard(s, 'p-0', 'c-0')
+
+        expect(res.ok).toBe(true)
+        expect(s.winnerId).toBe('p-0')
+        expect(s.gameState).toBe('GAME_OVER')
+        // Hands untouched — playing the last card ends the game before any
+        // hand movement (the rotate would refill the winner's hand).
+        expect(s.players[0]!.hand).toEqual([])
+        expect(s.players[1]!.hand.map(c => c.id)).toEqual(['c-1', 'c-2'])
+    })
+
     it('dumps ALL same-colour cards without any picker state', () => {
         const discallRed = card('c-da', 'red', 'discardAll')
         const r3 = card('c-r3', 'red', 'number', 3)

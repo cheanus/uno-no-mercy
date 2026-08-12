@@ -194,6 +194,17 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
         ? player.hand.filter(c => c.color === card.color && (!daColor || daColor.has(c.id))).length
         : 0
 
+    // An empty hand wins immediately — no UNO call required (house rule: 2→0
+    // finishes without calling; the catch window only guards ending on ONE card).
+    // Checked BEFORE the card effect: a last-card 7/0 must win outright. The
+    // rotate would refill the hand (so the win never fires), and the swap
+    // would strand a post-game CHOOSING_PLAYER_TO_SWAP for hosts to resolve
+    // for nothing after the winner is already decided.
+    if (player.hand.length === 0) {
+        endGame(s, player.id, ev)
+        return { ok: true, events: ev }
+    }
+
     applyCardEffect(s, card, ev, opts.discardAllDump)
 
     // Discard All: resolution owns the bulk discard. A dump that empties the
@@ -208,13 +219,6 @@ export function playCard(s: EngineState, playerId: string, cardId: string, opts:
             ev.push({ t: 'AT_ONE_UNCALLED', playerId: player.id })
         }
         advanceTurn(s, ev)
-        return { ok: true, events: ev }
-    }
-
-    // An empty hand wins immediately — no UNO call required (house rule: 2→0
-    // finishes without calling; the catch window only guards ending on ONE card).
-    if (player.hand.length === 0) {
-        endGame(s, player.id, ev)
         return { ok: true, events: ev }
     }
 
