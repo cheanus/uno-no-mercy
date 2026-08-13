@@ -118,8 +118,9 @@ pnpm preview   # test the production build locally
 
 ### Deploy
 
-Nothing deploys automatically — this fork has no GitHub connection, so both
-artifacts ship by hand from this machine. There are two pieces, and a
+Nothing deploys automatically — the repo is on GitHub (`origin`) but no
+CI or deploy automation is wired up, so both artifacts ship by hand from this
+machine. There are two pieces, and a
 rules/engine change touches **BOTH**: multiplayer runs on the Worker, while
 single-player runs the same engine inside the frontend bundle.
 

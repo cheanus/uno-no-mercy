@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guidance for working in this repo. Hard-won - read before changing CSS, raising PRs, or touching Supabase.
+Guidance for working in this repo. Hard-won - read before changing CSS, pushing, or touching Supabase.
 
 ## UI conventions
 
@@ -13,13 +13,11 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 - An undefined CSS var is silently invalid: `gap: var(--spacing-5)` collapses to 0, and in a shorthand (`padding: var(--spacing-4) var(--spacing-5)`) the whole declaration dies - zero padding.
 - The source looking right proves nothing. After using any token you haven't confirmed exists, verify the computed style in a browser (`getComputedStyle` or devtools), not the stylesheet.
 
-## PR workflow
+## Git workflow
 
-- Feature work goes on a branch with a PR into `main`. Cloudflare Pages auto-deploys `main`.
-- **Stacked-PR merge trap**: GitHub only retargets a stacked PR to `main` when its base branch is deleted after the base PR merges. Merging a stack quickly without deleting branches makes each PR merge into its original base branch - `main` gets only the bottom of the stack and the rest strands on feature branches, silently.
-  - Prefer PRs based directly on `main`.
-  - If you must stack: delete each branch as its PR merges, and verify `git log origin/main` actually contains the work afterward.
-- Run `npm run build` (from `frontend/`) and `npx vitest run` before pushing. Build = `vue-tsc -b && vite build`, not just typecheck.
+- Work happens directly on `main` — no PR flow in this fork (origin exists on GitHub, but nothing deploys from it). Commit after each coherent change and `git push`; `.env` stays untracked.
+- Upstream: `git fetch official && git merge official/main` on `main`; conflicts concentrate in frontend/branding surfaces — keep the fork's rules.
+- Run `pnpm build` (from `frontend/`) and `pnpm test` before pushing. Build = `vue-tsc -b && vite build`, not just typecheck.
 
 ## Cloudflare Pages
 
@@ -34,7 +32,7 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 ## Game server (Cloudflare Worker + Durable Objects)
 
 - Multiplayer runs on the standalone `uno-game-server` Worker (`game-server/`), not the Pages frontend. One `GameRoomDO` per room holds the authoritative engine; the client (`frontend/src/stores/multiplayerStore.ts`) is a thin WebSocket mirror that sends intents and renders personalized snapshots. This supersedes the old Supabase-broadcast path - stale "broadcast" comments in the client describe the retired flow.
-- **It is NOT auto-deployed.** Merging to `main` deploys only the Pages frontend; the Worker goes live only when someone runs `cd game-server && npx wrangler deploy`. Use `npx` (wrangler is a project dep, not global) and run it from `game-server/`. Needs `npx wrangler login` first (interactive browser OAuth, persists to `~/.wrangler`); a headless run needs `CLOUDFLARE_API_TOKEN`.
+- **It is NOT auto-deployed.** Nothing deploys on merge — the Worker goes live only when someone runs `cd game-server && npx wrangler deploy`. Use `npx` (wrangler is a project dep, not global) and run it from `game-server/`. Needs `npx wrangler login` first (interactive browser OAuth, persists to `~/.config/.wrangler/config/default.toml` — not `~/.wrangler/`); a headless run needs `CLOUDFLARE_API_TOKEN`.
 - After deploying, smoke-check: `curl https://uno-game-server.shekhaliul44.workers.dev/health` → `{"ok":true,...}`, and `/public-rooms`.
 - The game server has no Cloudflare test runner. Put pure, testable logic in its own module (e.g. `game-server/src/roomGc.ts`) and cover it via the frontend vitest runner - its `include` in `frontend/vite.config.ts` reaches `../game-server/src/**/*.test.ts`. Test files are excluded from the Worker's `tsc` build (`game-server/tsconfig.json`).
 - Room GC: an empty room is deleted after a per-visibility window (`game-server/src/roomGc.ts`) - public rooms 10 min (so quick-match never serves a dead room), private invite-link rooms 1 h (so a shared link survives a join-later gap). The DO also unregisters public rooms from the quick-match directory on GC, which is why the two windows differ.
@@ -57,7 +55,7 @@ Guidance for working in this repo. Hard-won - read before changing CSS, raising 
 
 - `src/lib/supabase.ts` **throws at import time** when `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are unset, and the CI workflow passes no env. So any spec whose import graph reaches that module must `vi.mock('../../lib/supabase', ...)` — see `stores/__tests__/gameStore.test.ts`. This passes locally either way because `frontend/.env` exists, so it only ever shows up as a red CI on a green local run. Reproduce with `mv .env .env.hidden && npx vitest run` (restore it afterwards).
 - MCP-layer specs (`src/mcp/__tests__/registerTools.test.ts`) run in the node environment: besides the supabase/auth/analytics mocks they must stub `window` (the bridge writes `window.__unoMcp`), `WebSocket` (a fake socket drives the multiplayer store), and `localStorage`, and mock the lazy `../webmcpServer` import so the MCP SDK never loads. Use `registerMcpTools(pinia)` with the pinia instance captured from `createPinia()`.
-- `npm run build` does **not** catch this: `import.meta.env` compiles to `undefined` and the throw is runtime.
+- `pnpm build` does **not** catch this: `import.meta.env` compiles to `undefined` and the throw is runtime.
 
 ## Data quality
 
