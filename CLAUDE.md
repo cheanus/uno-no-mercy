@@ -88,7 +88,7 @@ Operational knowledge from taking this fork live (Pages + custom domain + worker
 ### Multiplayer E2E in a browser (window.__unoMcp)
 
 - `window.__unoMcp.callTool(name, args)` reaches EVERY tool even when `listTools` filters by the current game state — use it to script rooms.
-- **Two tabs on the same origin share the anonymous Supabase session** (localStorage) — the server then sees one unique user and `start` fails `need-players`. Use two different origins: `http://localhost:5173` vs `http://[::1]:5173` (this machine's vite binds IPv6 `::1`; `127.0.0.1` needs `--host`) for local dev, or the Pages root vs a branch alias (`mine.uno-no-mercy-ecd.pages.dev`) for prod. The branch alias is a legit different origin.
+- **Two tabs on the same origin share the anonymous Supabase session** (localStorage) — the server then sees one unique user and `start` fails `need-players`. Use two different origins: `http://localhost:5173` vs `http://[::1]:5173` (this machine's vite binds IPv6 `::1`; `127.0.0.1` needs `--host`) for local dev, or the Pages root vs a branch alias (`main.uno-no-mercy-ecd.pages.dev`) for prod. The branch alias is a legit different origin.
 - Time-sensitive assertions (receiver-UNO 3s grace, 8s catch backstop) fail if orchestrated across turns with model latency — run both sides' scripts in ONE parallel batch with in-page polling, and measure from the triggering call.
 - `listTools` reflects only the currently-legal subset; the full catalog (`play_card`, `swap_hands`, …) still works via `callTool` (handlers self-guard).
 

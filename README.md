@@ -141,12 +141,13 @@ cd frontend
 pnpm install        # first time only
 pnpm build          # the gate: vue-tsc typecheck + vite build
 cd ..               # MUST deploy from the repo root so the root-level functions/ bundle ships
-npx wrangler pages deploy frontend/dist --project-name uno-no-mercy --branch mine
+npx wrangler pages deploy frontend/dist --project-name uno-no-mercy --branch main
 ```
 
-- The Pages production branch is **`mine`**, not `main`. Dropping `--branch`
-  deploys to a branch alias and never reaches the production URL
-  (`uno.caveallegory.cn`).
+- The Pages production branch is **`main`**. Dropping `--branch` deploys to a
+  branch alias and never reaches the production URL (`uno.caveallegory.cn`).
+  Keep the dashboard production-branch setting in sync with the local branch
+  name.
 - Custom domain: `uno.caveallegory.cn` CNAMEs to `uno-no-mercy-ecd.pages.dev`
   at Tencent DNS; Pages provisions its own certificate, nothing to do there.
 - Verify: `curl -I https://uno.caveallegory.cn` (edge propagation can lag the
