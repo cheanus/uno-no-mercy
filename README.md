@@ -215,6 +215,8 @@ The agent plays in a loop:
 3. call a move tool (e.g. `play_card`) chosen from `legal_moves`
 4. repeat until the game is finished
 
+`wait_for_turn` never hangs the transport: a long wait resolves with `still_waiting: true` (plus the current state) about every 25s so the caller can re-issue it; `timed_out: true` only appears once the full `timeout_ms` elapses. Treat `still_waiting` as "keep waiting", not a decision point.
+
 ### What the agent sees
 
 `get_state` returns only what a human player sees - its own hand and the public table. Opponent hands and the draw-pile order are never exposed.
