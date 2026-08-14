@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Real-time multiplayer "UNO No Mercy" web game: every brutal No Mercy card (Draw 6/10 stacking, Skip Everyone, Discard All, Color Roulette, 7-swap, 0-rotate, 25-card Mercy elimination) in a fast browser game. No login required (Supabase anonymous auth); 2–10 player rooms; VS-Bot single-player; AI agents can play a seat via built-in WebMCP tools.
+Real-time multiplayer "UNO No Mercy" web game: every brutal No Mercy card (Draw 6/10 stacking, Skip Everyone, Discard All, Color Roulette, 7-swap, 0-rotate, 25-card Mercy elimination) in a fast browser game. No login required (Supabase anonymous auth); 2–20 player rooms; VS-Bot single-player; AI agents can play a seat via built-in WebMCP tools.
 
 This is a **personal 村规 (house-rule) fork**. Work happens on `main`; upstream is tracked as the `official/main` remote-tracking ref (refresh with `git fetch official`) — bring upstream in only via `git merge official/main`, never by hand-copying commits. Use pnpm; commit after each coherent change. Upstream conventions (npm/CI) stay untouched.
 
@@ -23,9 +23,9 @@ WebMCP layer (`frontend/src/mcp/`) wraps the live Pinia stores; lazy-loaded SDK;
 ## Key Directories
 
 - `frontend/` — the SPA. `src/stores/` (Pinia), `src/components/` (`game/`, `ui/`), `src/composables/` (`useX`), `src/utils/` (rules, card generator, helpers), `src/mcp/`, `src/lib/supabase.ts`, `src/assets/` (generated card SVGs + webp).
-- `shared/` — game engine (`engine/{types,rules,deck,engine,index}.ts`) + `protocol.ts`. No package.json; consumed via TS path aliases `@engine`, `@protocol`.
-- `game-server/` — Worker: `src/{index,game,auth,seats,roomGc,catchWindows,directory,voice}.ts`. `catchWindows.ts` is the per-player UNO catch-window logic (pure, vitest-covered); `directory.ts` powers the landing-page live-tables strip.
-- `supabase/` — SQL files run manually in the Supabase SQL Editor (additive, ordered) + `migrations/`.
+- `shared/` — game engine (`engine/{types,rules,deck,engine,index}.ts`) + `protocol.ts` + `roomCode.ts` (canonical code alphabet — the old duplicated worker/client alphabets are gone) + `quickChat.ts` (id-only phrases, nothing to moderate). No package.json; consumed via TS path aliases `@engine`, `@protocol`, `@quickChat`.
+- `game-server/` — Worker: `src/{index,game,auth,seats,roomGc,catchWindows,directory,voice,autoStart,chatLimit}.ts`. `catchWindows.ts` is the per-player UNO catch-window logic (pure, vitest-covered); `autoStart.ts` drives the public-lobby countdown; `directory.ts` powers the landing-page live-tables strip.
+- `supabase/` — SQL files run manually in the Supabase SQL Editor (additive, ordered) + `migrations/`. `badges.sql` defines the `player_points` definer read (weights mirror `frontend/src/utils/badges.ts` — keep in sync); `kill-cards.sql` was deleted upstream and the table is dropped in prod.
 - `functions/` — Cloudflare **Pages Functions at the repo root** (the Pages project root is the repo root, output `frontend/dist`): `p/[code].js` (OG-tag rewrite), `api/geo.js` (country echo). A `frontend/functions/` dir would be silently ignored.
 - `supabase-proxy/` — optional Worker reverse-proxying Supabase traffic (incl. Realtime WS) for blocked regions.
 - `promo-video/` — Remotion video project; unrelated to game code, leave alone.
@@ -77,7 +77,7 @@ Deploy (fork-specific — nothing is auto-deployed; the repo is hosted at `githu
 - `frontend/src/lib/supabase.ts` — client creation (proxy URL fallback), throws if env missing; exports `GameRow`/`GamePlayerRow`/`UserProfile`.
 - `shared/engine/index.ts` — engine public API barrel: `canPlayCard`, `playCard(s, playerId, cardId, opts?)`, `drawCardToHand`, `advanceTurn`, `checkMercyRule`, `rotateHands`, `swapHands`, `setRouletteColor`, `generateFullDeck`, `shuffleDeck`, score/turn helpers. The opening discard splits into `flipFirstDiscard` (face-up reveal + colour set) and `applyFirstDiscardEffect` (dealer-play resolution) so a host can stall between them; `drawFirstDiscard` is the combined one-shot the game-server uses.
 - `shared/protocol.ts` — the wire contract (see Architecture).
-- `game-server/src/index.ts` — Worker router + `GameRoomDO` (3-candidate room placement lottery, WebSocket auth via Supabase token introspection, single alarm multiplexing UNO-catch window / turn grace / room GC).
+- `game-server/src/index.ts` — Worker router + `GameRoomDO` (3-candidate room placement lottery, WebSocket auth via Supabase token introspection, single alarm multiplexing UNO-catch window / turn grace / room GC / public-lobby auto-start countdown).
 - `game-server/src/roomGc.ts` — GC windows: public rooms 10 min, private invite-link rooms 60 min.
 - `frontend/vite.config.ts` — vitest config, aliases (`@`, `@engine`, `@protocol`), and `test.include` that also pulls `../shared/engine/**/*.test.ts` and `../game-server/src/**/*.test.ts`.
 
@@ -85,7 +85,7 @@ Deploy (fork-specific — nothing is auto-deployed; the repo is hosted at `githu
 
 - **pnpm** everywhere (`frontend/pnpm-lock.yaml` + `frontend/pnpm-workspace.yaml`). Never `npm install`. Do not commit changes to the upstream `package-lock.json` files, and do not touch `.github/workflows/ci.yml` (CI uses `npm ci` — upstream's flow, works in GitHub).
 - Node 18+ (CI runs Node 22). Vite 7, Vitest 4, `vue-tsc`, Tailwind CSS 4, GSAP (plugins CSSPlugin/Flip/MotionPathPlugin registered in `main.ts`; global reduced-motion guard).
-- Git: work on `main` (the 村规 fork branch) and push to `origin` (`github.com/cheanus/uno-no-mercy`); upstream is the `official/main` remote-tracking ref — refresh with `git fetch official`. Commit after each coherent change with a descriptive message; `.env` stays untracked. When merging upstream: `git merge official/main` on `main`; the engine/protocol/game.ts have no upstream deltas, so conflicts concentrate in frontend/branding surfaces — resolve keeping the fork's rules (single official stacking stays pinned; UNO call-word and branding follow upstream's Open Mercy naming).
+- Git: work on `main` (the 村规 fork branch) and push to `origin` (`github.com/cheanus/uno-no-mercy`); upstream is the `official/main` remote-tracking ref — refresh with `git fetch official`. Commit after each coherent change with a descriptive message; `.env` stays untracked. When merging upstream: `git merge official/main` on `main`; `shared/engine/` stays delta-free (house rules are ours alone), but `shared/protocol.ts` and `game-server/src/{game,index}.ts` DO carry upstream deltas (STACK_EATEN, badge-up/chat/auto-start messages) — conflicts concentrate in `multiplayerStore.ts` / `index.ts` / `protocol.ts` plus frontend/branding surfaces. Resolve keeping the fork's pins: `startGame` stays single-arg (stacking mode `'official'` — never take upstream's mode param), the per-player `catchWindows` (receiver grace) coexists with upstream's auto-start clock in the same DO alarm, `persistResults` keeps the 村规 anonymous filter, the WebMCP layer (`frontend/src/mcp/`) is fork-only (upstream has none — never drop it), and the kill-card feature was removed upstream wholesale (do not reintroduce). Branding follows upstream's Open Mercy naming.
 - Cloudflare: game-server deploy is manual (`wrangler login` persists to `~/.config/.wrangler/config/default.toml` on this machine); verify with `/health` afterward. `/health` fields: `resultsPersistence` = the `SUPABASE_SERVICE_KEY` wrangler secret (set via `wrangler secret put`, stdin-piped); `voice` = RealtimeKit secrets (unset → `voice:false`, JOIN VOICE answers `voice-unavailable` — harmless).
 
 ## Testing & QA
@@ -93,7 +93,7 @@ Deploy (fork-specific — nothing is auto-deployed; the repo is hosted at `githu
 - Vitest, run from `frontend/` with `pnpm test`. `test.include` covers: `frontend/src/**/*.{test,spec}.*`, `../shared/engine/**/*.test.ts`, `../game-server/src/**/*.test.ts` — the game-server has no test runner of its own, so put pure logic in its own module (like `roomGc.ts`, `seats.ts`) and test it here.
 - Naming: engine tests `shared/engine/__tests__/engine.test.ts`; store tests `frontend/src/stores/__tests__/*.test.ts`; util specs colocated `*.spec.ts`; WebMCP layer tests `frontend/src/mcp/__tests__/*.test.ts` (node env — stub `window`/`WebSocket`/`localStorage`, mock `lib/supabase` + `webmcpServer`, see `registerTools.test.ts`).
 - Before pushing: `pnpm build` (the vue-tsc gate) + `pnpm test`.
-- Data-quality gate: multiplayer walkover wins record near-zero cards; speed/efficiency records and achievements filter on `cards_played_total >= 5` — keep that filter consistent between `supabase/` SQL (`public_profile`, `weekly_spotlights`) and `frontend/src/utils/achievements.ts` (which has an agreement test suite for exactly this).
+- Data-quality gate: multiplayer walkover wins record near-zero cards; speed/efficiency records, achievements, AND badge points filter on `cards_played_total >= 5` — keep that filter consistent between `supabase/` SQL (`public_profile`, `weekly_spotlights`, `badges.sql`'s `player_points`) and `frontend/src/utils/achievements.ts` / `badges.ts` (both have agreement test suites for exactly this).
 
 ## Others
 

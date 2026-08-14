@@ -13,7 +13,7 @@ The ruleset popularized by Mattel's UNO Show 'Em No Mercy® never got a proper d
 ## What it does
 
 - **No login required** - click "Play Now" and you're in a game in seconds. Guest players get full access via anonymous auth.
-- **Real-time multiplayer** - create a room, share a code, play with 2-10 players. Works for guests and registered users alike.
+- **Real-time multiplayer** - create a room, share a code, play with 2-20 players. Works for guests and registered users alike.
 - **VS Bot** - single-player mode against an AI opponent
 - **Playable by AI agents** - the game exposes [WebMCP](#playing-as-an-ai-agent-webmcp) tools, so an AI agent can discover and play a seat just by visiting the page
 - **Full ruleset** - every card type implemented faithfully, including the brutal ones
