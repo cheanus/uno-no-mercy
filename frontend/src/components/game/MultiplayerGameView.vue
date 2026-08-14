@@ -396,12 +396,14 @@ watch(() => mpStore.lastAction, (a) => {
 
 // Chain reveal: the last multi-play's full cards, shown briefly over the
 // discard area — the snapshot only carries the chain's top card, so without
-// this a 2-card chain and a 5-card chain are indistinguishable.
-const chainReveal = ref<Card[] | null>(null)
+// this a 2-card chain and a 5-card chain are indistinguishable. A Discard
+// All's same-color riders land here too (kind: 'discard') — the pile only
+// shows the DA on top, so the dump would otherwise vanish.
+const chainReveal = ref<{ cards: Card[]; label: 'CHAIN' | 'DISCARD' } | null>(null)
 let chainRevealTimer: ReturnType<typeof setTimeout> | null = null
 watch(() => mpStore.lastMultiPlay, (m) => {
   if (!m) return
-  chainReveal.value = m.cards
+  chainReveal.value = { cards: m.cards, label: m.kind === 'discard' ? 'DISCARD' : 'CHAIN' }
   if (chainRevealTimer) clearTimeout(chainRevealTimer)
   chainRevealTimer = setTimeout(() => { chainReveal.value = null }, 3200)
 })

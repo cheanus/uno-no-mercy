@@ -132,8 +132,10 @@ export const useGameStore = defineStore('game', () => {
     // seat-to-pile throw animation and special-card payoffs in GameView. The
     // counter retriggers watchers even when consecutive plays look identical.
     // `chain` carries the FULL card list for multi-plays — the pile only shows
-    // the top card, so the human needs the chain revealed over the discard.
-    const lastPlay = ref<{ playerId: string; card: Card; n: number; chain?: Card[] } | null>(null)
+    // the top card, so the human needs the chain revealed over the discard. A
+    // Discard All with same-color riders also fills `chain` (chainKind:
+    // 'discard') so the dump reveals the same way.
+    const lastPlay = ref<{ playerId: string; card: Card; n: number; chain?: Card[]; chainKind?: 'chain' | 'discard' } | null>(null)
     let playCounter = 0
 
     // Engine's single constitution stack rule (value + adjacency); the bridge
@@ -511,6 +513,17 @@ export const useGameStore = defineStore('game', () => {
         const player = players.value.find(p => p.id === playerId)
         if (!player) return
 
+        // Discard All riders: the same-colored hand cards that ride along with
+        // the DA (undefined dump = the classic all-of-them). Captured BEFORE
+        // the engine removes them so the reveal can show the whole batch —
+        // the pile only ever shows the DA on top. Mirrors handleDiscardAll
+        // (which filters the hand AFTER the DA is already out).
+        let dumped: Card[] = []
+        if (card.type === 'discardAll') {
+            const dumpSet = discardAllDump ? new Set(discardAllDump) : null
+            dumped = player.hand.filter(c => c.id !== card.id && c.color === card.color && (!dumpSet || dumpSet.has(c.id)))
+        }
+
         const res = engine.playCard(engineState, playerId, card.id, { selectedColor, rng: hostRng, discardAllDump })
         if (!res.ok) return
 
@@ -525,17 +538,20 @@ export const useGameStore = defineStore('game', () => {
         // function — the action guard and UNO policy must already be settled.
         applyEvents(res.events)
 
-        // Track card play stats
+        // Track card play stats (a DA dump counts its riders, like a chain).
         const s = playerStats.value[playerId]
         if (s) {
-            s.cardsPlayedTotal++
-            if (card.color === 'wild') s.wildCardsPlayed++
-            if (getDrawValue(card) > 0) s.drawCardsPlayed++
-            if (card.type === 'skip' || card.type === 'skipEveryone') s.skipsDealt++
+            const played = dumped.length > 0 ? [card, ...dumped] : [card]
+            s.cardsPlayedTotal += played.length
+            s.wildCardsPlayed += played.filter(c => c.color === 'wild').length
+            s.drawCardsPlayed += played.filter(c => getDrawValue(c) > 0).length
+            s.skipsDealt += played.filter(c => c.type === 'skip' || c.type === 'skipEveryone').length
         }
 
         playCounter++
-        lastPlay.value = { playerId, card, n: playCounter }
+        lastPlay.value = dumped.length > 0
+            ? { playerId, card, n: playCounter, chain: [card, ...dumped], chainKind: 'discard' }
+            : { playerId, card, n: playCounter }
 
         // Sounds
         soundEffects.playCardLand()

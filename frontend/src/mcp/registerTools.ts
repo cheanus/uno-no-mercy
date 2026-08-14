@@ -496,6 +496,16 @@ export function registerMcpTools(pinia: Pinia): void {
     // missed flush turned this tool into a 100% timeout in the field. A
     // 100ms state poll is deterministic, and the reads are plain .value
     // accesses so the freshest snapshot always wins.
+    //
+    // The promise must ALSO never outlive the transport that carries it:
+    // browser-exec kills Runtime.evaluate(awaitPromise) calls past its own
+    // IPC timeout (~60s in the field), so a 90-180s wait died with a
+    // TimeoutError even though the tool would have returned timed_out at the
+    // deadline — every wait on a slow opponent, while own-turn waits (which
+    // resolve in seconds) were fine. A 25s ceiling hands back still_waiting
+    // well inside any sane transport limit; the caller re-issues to keep
+    // waiting, and every call is a clean round trip.
+    const WAIT_CEILING_MS = 25_000
     const waitForTurn = (timeoutMs: number): Promise<unknown> => {
         const actionable = () => mode() !== 'lobby' && isMyTurn() && !['DEALING', 'ROULETTE_DRAWING'].includes(turnStateOf())
         if (actionable()) return Promise.resolve(buildState())
@@ -507,15 +517,33 @@ export function registerMcpTools(pinia: Pinia): void {
                 notice: 'Not in a game yet — start_single_player, create_multiplayer_game, or join_multiplayer_game first.',
             })
         }
-        const deadline = Date.now() + timeoutMs
+        const startedAt = Date.now()
+        const deadline = startedAt + Math.max(0, timeoutMs)
+        const ceiling = Math.min(deadline, startedAt + WAIT_CEILING_MS)
         return new Promise((resolve) => {
             const tick = () => {
-                if (actionable()) {
-                    resolve(buildState())
-                    return
-                }
-                if (Date.now() >= deadline) {
-                    resolve({ timed_out: true, ...(buildState() as object) })
+                try {
+                    if (actionable()) {
+                        resolve(buildState())
+                        return
+                    }
+                    if (Date.now() >= deadline) {
+                        resolve({ timed_out: true, ...(buildState() as object) })
+                        return
+                    }
+                    if (Date.now() >= ceiling) {
+                        // Caller's deadline is further out than the transport
+                        // can hold — hand back a still-waiting snapshot so
+                        // the agent can re-issue wait_for_turn. Explicit
+                        // timed_out: false keeps the two outcomes distinct.
+                        resolve({ still_waiting: true, timed_out: false, ...(buildState() as object) })
+                        return
+                    }
+                } catch (e) {
+                    // A state-read error must never strand the promise (a
+                    // stranded awaitPromise is exactly the TimeoutError the
+                    // field saw) — resolve instead of hanging.
+                    resolve({ still_waiting: true, timed_out: false, wait_error: e instanceof Error ? e.message : String(e) })
                     return
                 }
                 setTimeout(tick, 100)
@@ -545,7 +573,7 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'wait_for_turn',
             description:
-                'Block until it is your turn or an action is required of you, then return the fresh state. Use this instead of polling. Resolves immediately if you can already act.',
+                'Block until it is your turn or an action is required of you, then return the fresh state. Use this instead of polling. Resolves immediately if you can already act. A long wait never hangs the call: it returns still_waiting:true (with the current state) about every 25s so the transport can breathe — re-issue wait_for_turn to keep waiting; timed_out:true only appears once the full timeout_ms elapses.',
             inputSchema: {
                 type: 'object',
                 properties: { timeout_ms: { type: 'number', description: 'Max wait in ms (default 60000).' } },

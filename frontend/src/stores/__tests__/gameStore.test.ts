@@ -275,6 +275,10 @@ describe('single-player rule fixes', () => {
         expect(store.discardPile[store.discardPile.length - 1]).toEqual(discallRed)
         // Both red cards are gone; only the non-matching blue card remains.
         expect(store.players[0]!.hand.map(c => c.id)).toEqual(['c-b3'])
+        // The reveal carries the DA + its riders exactly once (the DA must
+        // not appear twice — it is still in the hand at capture time).
+        expect(store.lastPlay?.chainKind).toBe('discard')
+        expect(store.lastPlay?.chain?.map(c => c.id)).toEqual(['c-da', 'c-rr'])
     })
 })
 

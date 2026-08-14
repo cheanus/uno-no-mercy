@@ -441,11 +441,12 @@ watch(() => store.lastAction, (a) => {
 // Chain reveal: a multi-play's full card list, shown briefly over the discard
 // area — the pile only shows the top card. Single-player chains come from the
 // human's own multi_play (the bot never chains).
-const chainReveal = ref<CardType[] | null>(null)
+const chainReveal = ref<{ cards: CardType[]; label: 'CHAIN' | 'DISCARD' } | null>(null)
 let chainRevealTimer: ReturnType<typeof setTimeout> | null = null
 watch(() => store.lastPlay, (p) => {
   if (!p?.chain || p.chain.length < 2) return
-  chainReveal.value = p.chain
+  // A multi-play is a CHAIN; a Discard All's riders are a DISCARD batch.
+  chainReveal.value = { cards: p.chain, label: p.chainKind === 'discard' ? 'DISCARD' : 'CHAIN' }
   if (chainRevealTimer) clearTimeout(chainRevealTimer)
   chainRevealTimer = setTimeout(() => { chainReveal.value = null }, 3200)
 })

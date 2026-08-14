@@ -122,6 +122,36 @@ describe('PLAY_CARD discard-all dump', () => {
         expect(res.ok).toBe(true)
         expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['r9'])
         expect(engine.topCard(game.engine)!.id).toBe('da')
+        // The CARD_PLAYED event names the riders so the table can reveal them.
+        expect(res.events[0]).toMatchObject({
+            t: 'CARD_PLAYED', card: { id: 'da' },
+            dumpedCards: [{ id: 'r3' }],
+        })
+    })
+
+    it('reveals the full same-coloured dump when no subset is named', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const da = card('da', 'red', 'discardAll')
+        const r3 = card('r3', 'red', 'number', 3)
+        const r9 = card('r9', 'red', 'number', 9)
+        rig(game, [da, r3, r9], card('top9', 'red', 'number', 9), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'da' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events[0]).toMatchObject({ t: 'CARD_PLAYED', dumpedCards: [{ id: 'r3' }, { id: 'r9' }] })
+    })
+
+    it('omits dumpedCards when the DA goes out alone', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('da', 'red', 'discardAll'), card('b3', 'blue', 'number', 3)],
+            card('top9', 'red', 'number', 9), 'red')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'da', discardAllDump: [] })
+
+        expect(res.ok).toBe(true)
+        expect(res.events[0]).toMatchObject({ t: 'CARD_PLAYED' })
+        expect((res.events[0] as { dumpedCards?: unknown[] }).dumpedCards).toBeUndefined()
     })
 
     it('rejects a dump that names cards outside the DA colour', () => {

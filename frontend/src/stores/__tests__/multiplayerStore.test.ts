@@ -280,6 +280,49 @@ describe('intent rejection handling', () => {
         expect(mp.lastMultiPlay).toEqual({ by: 'opp', cards: chainCards, n: 1 })
     })
 
+    it('reveals a Discard All with its same-color riders like a chain', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        const da = card('c-da', 'red', 'discardAll')
+        const riders = [card('c-r3', 'red', 'number', 3), card('c-r9', 'red', 'number', 9)]
+        ws.receive({ t: 'event', seq: 3, ev: { t: 'CARD_PLAYED', by: 'opp', card: da, dumpedCards: riders } })
+
+        // The pile only shows the DA on top — the reveal carries the batch.
+        expect(mp.lastMultiPlay).toEqual({ by: 'opp', cards: [da, ...riders], n: 1, kind: 'discard' })
+        // The throw animation still targets the DA card itself.
+        expect(mp.lastRemotePlay).toMatchObject({ userId: 'opp', card: { id: 'c-da' } })
+    })
+
+    it('paces the roulette reveal one card per beat even when the server bursts them', async () => {
+        vi.useFakeTimers()
+        try {
+            const mp = useMultiplayerStore()
+            const ws = await joinRoom(mp)
+            ws.receive({ t: 'snapshot', seq: 2, game: playingView({ currentPlayerId: 'opp' }) })
+
+            const c1 = card('c-r1', 'red', 'number', 1)
+            const c2 = card('c-r2', 'blue', 'number', 2)
+            // The whole spin lands back-to-back (the server resolves it in one
+            // intent); the store must still reveal one card per beat.
+            ws.receive({ t: 'event', seq: 3, ev: { t: 'ROULETTE_DRAW', playerId: 'opp', card: c1 } })
+            ws.receive({ t: 'event', seq: 4, ev: { t: 'ROULETTE_DRAW', playerId: 'opp', card: c2 } })
+            ws.receive({ t: 'event', seq: 5, ev: { t: 'ROULETTE_ENDED', playerId: 'opp', outcome: 'match', matchCard: c2 } })
+
+            expect(mp.rouletteReveal).toEqual([c1])
+            await vi.advanceTimersByTimeAsync(750)
+            expect(mp.rouletteReveal).toEqual([c1, c2])
+            // The tray lingers after the spin, then clears.
+            await vi.advanceTimersByTimeAsync(750)
+            expect(mp.rouletteReveal).toEqual([c1, c2])
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(mp.rouletteReveal).toEqual([])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('announces that drawing a card resets a prior MERCY call', async () => {
         const mp = useMultiplayerStore()
         const ws = await joinRoom(mp)

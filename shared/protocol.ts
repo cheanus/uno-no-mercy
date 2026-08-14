@@ -36,7 +36,7 @@ export type ClientMsg =
 
 export type GameEvent =
     | { t: 'STARTED' }
-    | { t: 'CARD_PLAYED'; by: string; card: Card; chosenColor?: CardColor }
+    | { t: 'CARD_PLAYED'; by: string; card: Card; chosenColor?: CardColor; dumpedCards?: Card[] }
     | { t: 'MULTI_CARD_PLAYED'; by: string; cards: Card[]; topCardId: string; chosenColor?: CardColor }
     | { t: 'SKIP_STACK_ACCEPTED'; by: string; skippedBy: number }
     | { t: 'HANDS_SWAPPED'; by: string; target: string }

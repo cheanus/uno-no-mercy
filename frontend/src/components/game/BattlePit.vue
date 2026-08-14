@@ -88,11 +88,11 @@
       <!-- Chain reveal: the last multi-play's full card list — the discard
            pile only ever shows the top card, so a 2-card chain and a 5-card
            chain looked identical. Transient (the view clears it after a beat). -->
-      <div v-if="chainReveal && chainReveal.length > 0" class="chain-reveal" aria-hidden="true">
-        <span class="chain-reveal-title">×{{ chainReveal.length }} CHAIN</span>
+      <div v-if="chainReveal && chainReveal.cards.length > 0" class="chain-reveal" aria-hidden="true">
+        <span class="chain-reveal-title">×{{ chainReveal.cards.length }} {{ chainReveal.label }}</span>
         <div class="chain-reveal-cards">
           <Card
-            v-for="c in chainReveal"
+            v-for="c in chainReveal.cards"
             :key="c.id"
             :card="c"
             :size="chainCardSize"
@@ -156,9 +156,11 @@ const props = defineProps<{
   myCardCount?: number
   /** House rule: the victim's roulette draws, face-up for the whole table. */
   rouletteReveal?: CardType[]
-  /** The last multi-play's FULL card list, shown briefly by the view — the
-   *  discard pile only carries the chain's top card. */
-  chainReveal?: CardType[] | null
+  /** The last multi-play's FULL card list (or a Discard All plus its same-color
+   *  riders), shown briefly by the view — the discard pile only carries the
+   *  top card. `label` names the batch: CHAIN for multi-plays, DISCARD for a
+   *  discardAll dump. */
+  chainReveal?: { cards: CardType[]; label: 'CHAIN' | 'DISCARD' } | null
 }>()
 
 const { isMobile } = useScreenSize()

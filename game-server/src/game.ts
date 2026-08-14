@@ -50,10 +50,15 @@ export function updateStats(game: GameRecord, events: GameEvent[]): void {
         switch (ev.t) {
             case 'CARD_PLAYED': {
                 const s = statsFor(game, ev.by)
-                s.cardsPlayedTotal++
-                if (ev.card.color === 'wild') s.wildCardsPlayed++
-                if (engine.getDrawValue(ev.card) > 0) s.drawCardsPlayed++
-                if (ev.card.type === 'skip' || ev.card.type === 'skipEveryone') s.skipsDealt++
+                // A Discard All's same-color riders leave the hand with it —
+                // count the whole batch, mirroring MULTI_CARD_PLAYED.
+                const played = ev.dumpedCards?.length ? [ev.card, ...ev.dumpedCards] : [ev.card]
+                s.cardsPlayedTotal += played.length
+                for (const c of played) {
+                    if (c.color === 'wild') s.wildCardsPlayed++
+                    if (engine.getDrawValue(c) > 0) s.drawCardsPlayed++
+                    if (c.type === 'skip' || c.type === 'skipEveryone') s.skipsDealt++
+                }
                 break
             }
             case 'MULTI_CARD_PLAYED': {
@@ -192,6 +197,9 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             // Discard All dump (house rule): an optional subset of the
             // same-colored hand cards to take with it. Every id must be in the
             // hand and match the DA's color; anything else is a bad intent.
+            // Undefined keeps the classic all-of-them dump. The riders are
+            // captured BEFORE playCard removes them so the wire event can
+            // reveal the whole batch to the table.
             let dump: string[] | undefined
             if (action.discardAllDump !== undefined) {
                 if (!Array.isArray(action.discardAllDump) || card.type !== 'discardAll') return invalid
@@ -201,12 +209,19 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
                 const handIds = new Set(handRip.hand.filter(c => c.color === card.color).map(c => c.id))
                 if (dump.some(id => !handIds.has(id))) return invalid
             }
+            const dumpedCards = card.type === 'discardAll'
+                ? (engine.currentPlayer(s)?.hand.filter(c =>
+                    c.id !== card.id && c.color === card.color && (dump === undefined || dump.includes(c.id))) ?? [])
+                : []
             const res = engine.playCard(s, userId, action.cardId, { selectedColor: action.chosenColor, discardAllDump: dump })
             if (!res.ok) return invalid
             return {
                 ok: true,
                 events: [
-                    { t: 'CARD_PLAYED', by: userId, card, chosenColor: action.chosenColor },
+                    {
+                        t: 'CARD_PLAYED', by: userId, card, chosenColor: action.chosenColor,
+                        ...(dumpedCards.length > 0 ? { dumpedCards } : {}),
+                    },
                     ...translateEngineEvents(res.events),
                 ],
             }

@@ -368,6 +368,25 @@ describe('wait_for_turn round-2 regressions', () => {
         expect(state.timed_out).toBe(true)
     })
 
+    it('hands back still_waiting at the ceiling so the transport never kills a long wait', async () => {
+        vi.useFakeTimers()
+        try {
+            const ws = await joinRoom()
+            ws.receive({ t: 'snapshot', seq: 1, game: playingView({ currentPlayerId: 'opp' }) })
+
+            // A 30s wait outlives the 25s ceiling — the promise must resolve
+            // with still_waiting (re-issue to keep waiting) instead of
+            // hanging the caller's transport until TimeoutError.
+            const pending = mcp.callTool('wait_for_turn', { timeout_ms: 30000 })
+            await vi.advanceTimersByTimeAsync(25000)
+            const state = (await pending) as unknown as McpState & { still_waiting?: boolean; timed_out?: boolean }
+            expect(state.still_waiting).toBe(true)
+            expect(state.timed_out).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('offers call_uno whenever should_call_uno is true, even off-turn', async () => {
         const ws = await joinRoom()
         // Two cards, opponent's turn: MERCY is still callable (exposed/catch

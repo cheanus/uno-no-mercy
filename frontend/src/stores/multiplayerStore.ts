@@ -92,9 +92,11 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     let eventN = 0
     // The most recent chain (multi_play) by ANY seat, with the FULL card
     // list. The snapshot only ever carries the chain's top card, so without
-    // this a viewer cannot tell a 2-card chain from a 5-card one. The UI
-    // shows it briefly over the discard area; the MCP reads it via last_event.
-    const lastMultiPlay = ref<{ by: string; cards: Card[]; n: number } | null>(null)
+    // this a viewer cannot tell a 2-card chain from a 5-card one. A Discard
+    // All with same-color riders also lands here (kind: 'discard') so the
+    // whole batch reveals the same way. The UI shows it briefly over the
+    // discard area; the MCP reads it via last_event.
+    const lastMultiPlay = ref<{ by: string; cards: Card[]; n: number; kind?: 'chain' | 'discard' } | null>(null)
     let multiPlayN = 0
     const lastAction = ref<{ text: string; n: number } | null>(null)
     const lastRemotePlay = ref<{ userId: string; card: Card; n: number } | null>(null)
@@ -242,8 +244,15 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
     function pumpRouletteReveal() {
         const card = rouletteRevealQueue.value.shift()
-        if (card) rouletteReveal.value.push(card)
-        if (rouletteRevealQueue.value.length > 0) {
+        if (card) {
+            rouletteReveal.value.push(card)
+            // Pace EVERY card, not just queue backlogs: the server sends the
+            // whole spin as back-to-back messages and each one drains the
+            // queue synchronously, so the old code only waited when events
+            // piled up first — in the field the tray filled at network speed
+            // in one frame, and the 750ms beat never happened. Always take a
+            // beat after a reveal; the next pump either drains the next card
+            // or (queue empty) hands over to the drain hold.
             rouletteRevealTimer = setTimeout(pumpRouletteReveal, ROULETTE_REVEAL_STEP_MS)
             return
         }
@@ -343,13 +352,22 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         }
                         break
                     case 'CARD_PLAYED':
+                        if (ev.dumpedCards && ev.dumpedCards.length > 0) {
+                            // Discard All with same-color riders: reveal the
+                            // whole batch like a chain — the pile only shows
+                            // the DA on top, so the riders would vanish.
+                            lastMultiPlay.value = {
+                                by: ev.by, cards: [ev.card, ...ev.dumpedCards], n: ++multiPlayN, kind: 'discard',
+                            }
+                        }
                         if (ev.by !== myUserId.value) {
                             lastRemotePlay.value = { userId: ev.by, card: ev.card, n: ++playN }
                         } else {
-                            mpStats.value.cardsPlayedTotal++
-                            if (ev.card.color === 'wild') mpStats.value.wildCardsPlayed++
-                            if (getDrawValue(ev.card) > 0) mpStats.value.drawCardsPlayed++
-                            if (ev.card.type === 'skip' || ev.card.type === 'skipEveryone') mpStats.value.skipsDealt++
+                            const played = ev.dumpedCards?.length ? [ev.card, ...ev.dumpedCards] : [ev.card]
+                            mpStats.value.cardsPlayedTotal += played.length
+                            mpStats.value.wildCardsPlayed += played.filter(c => c.color === 'wild').length
+                            mpStats.value.drawCardsPlayed += played.filter(c => getDrawValue(c) > 0).length
+                            mpStats.value.skipsDealt += played.filter(c => c.type === 'skip' || c.type === 'skipEveryone').length
                         }
                         break
                     case 'MULTI_CARD_PLAYED':
@@ -395,6 +413,17 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         // House rule: revealed face-up for the whole table — pace
                         // one card at a time so everyone can read the spin.
                         if (ev.playerId === myUserId.value) mpStats.value.drawsTaken++
+                        // A fresh spin interrupts any hold left over from the
+                        // previous one (a roulette can be re-played within the
+                        // 5s hold window) — otherwise the first card would sit
+                        // queued behind the stale hold's clear timer.
+                        if (rouletteRevealDraining) {
+                            rouletteRevealDraining = false
+                            if (rouletteRevealTimer !== null) {
+                                clearTimeout(rouletteRevealTimer)
+                                rouletteRevealTimer = null
+                            }
+                        }
                         rouletteRevealQueue.value.push(ev.card)
                         if (rouletteRevealTimer === null) pumpRouletteReveal()
                         break
