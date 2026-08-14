@@ -67,13 +67,6 @@ export const useGameStore = defineStore('game', () => {
     // WRD4s in the current unresolved draw chain (2p parity rule: odd chain
     // self-targets, even chain sends the stack to the opponent).
     const wrd4ChainCount = ref(0)
-    // The single biggest stack that landed on anyone this game, and who dealt
-    // it. Feeds the shareable kill card. Distinct from playerStats
-    // .biggestStackSurvived, which is per-player and has no dealer.
-    const biggestKill = ref<{ dealer: string; victim: string; amount: number } | null>(null)
-    // Who last added to the live draw stack. In a stacked chain the dealer is
-    // whoever played last before it landed, not whoever started it.
-    let lastStackerName: string | null = null
     // One character per human turn: played / drew / ate a stack. Drives the
     // daily's share grid, and is the substrate a replay would need later.
     const turnLog = ref<string[]>([])
@@ -275,7 +268,9 @@ export const useGameStore = defineStore('game', () => {
     // date-seeded PRNG so shuffle, deals, and bot decisions replay
     // identically for every player in the world on the same day.
     let hostRng: () => number = Math.random
-    let dailyDate: string | null = null
+    // Ref, not a local: views need to know the game on screen is the daily
+    // (the game-over nudge must not offer today's deal after the daily itself).
+    const dailyDate = ref<string | null>(null)
     /** Personality per bot seat, keyed by player id. */
     const botProfiles = ref<Record<string, BotProfile>>({})
     function profileFor(p: Player): BotProfile {
@@ -289,8 +284,8 @@ export const useGameStore = defineStore('game', () => {
         _mode?: StackingMode,
         opts?: { dailySeed?: string; botIds?: string[] },
     ) {
-        dailyDate = opts?.dailySeed ?? null
-        hostRng = dailyDate ? seededRng(`uno-daily-${dailyDate}`) : Math.random
+        dailyDate.value = opts?.dailySeed ?? null
+        hostRng = dailyDate.value ? seededRng(`uno-daily-${dailyDate.value}`) : Math.random
         dealGeneration++
         closeCatchWindow()
         spStartedAt = Date.now()
@@ -308,7 +303,7 @@ export const useGameStore = defineStore('game', () => {
         botProfiles.value = Object.fromEntries(
             players.value.filter(p => p.isBot).map((p, i) => [
                 p.id,
-                dailyDate ? dailyBot() : botById(opts?.botIds?.[i] ?? BOT_LADDER[0]!.id),
+                dailyDate.value ? dailyBot() : botById(opts?.botIds?.[i] ?? BOT_LADDER[0]!.id),
             ]),
         )
 
@@ -326,8 +321,6 @@ export const useGameStore = defineStore('game', () => {
         direction.value = -1
         drawStack.value = 0
         wrd4ChainCount.value = 0
-        biggestKill.value = null
-        lastStackerName = null
         turnLog.value = []
         gameState.value = 'PLAYING'
         winnerId.value = null
@@ -527,10 +520,6 @@ export const useGameStore = defineStore('game', () => {
         const res = engine.playCard(engineState, playerId, card.id, { selectedColor, rng: hostRng, discardAllDump })
         if (!res.ok) return
 
-        // Roulette carries no draw value, so it never makes anyone the dealer.
-        if (getDrawValue(card) > 0 && card.type !== 'wildColorRoulette') {
-            lastStackerName = player.name
-        }
         if (!player.isBot) turnLog.value.push('p')
 
         // Apply events before setting lastPlay: its watcher is flush:'sync'
@@ -589,12 +578,6 @@ export const useGameStore = defineStore('game', () => {
                     ps.biggestStackSurvived = cardsToDraw
                 }
             }
-            // A reverse can bounce a stack back onto its own stacker in a
-            // two-player game; "X stacked +8 on X" is not a brag.
-            if (lastStackerName && lastStackerName !== p.name && cardsToDraw > (biggestKill.value?.amount ?? 0)) {
-                biggestKill.value = { dealer: lastStackerName, victim: p.name, amount: cardsToDraw }
-            }
-            lastStackerName = null
             drawStack.value = 0
             wrd4ChainCount.value = 0
             let drawnCount = 0
@@ -923,7 +906,7 @@ export const useGameStore = defineStore('game', () => {
             // Ladder progress is solo-only and never from the daily: the daily
             // pins its own opponent, so clearing it would otherwise unlock the
             // hardest rung without ever facing the ones below it.
-            if (!dailyDate && human && winnerId.value === human.id) {
+            if (!dailyDate.value && human && winnerId.value === human.id) {
                 const beaten = players.value.find(pl => pl.isBot)
                 if (beaten) {
                     const prof = botProfiles.value[beaten.id]
@@ -938,14 +921,14 @@ export const useGameStore = defineStore('game', () => {
                     }
                 }
             }
-            if (dailyDate) {
+            if (dailyDate.value) {
                 const humanStats = human ? playerStats.value[human.id] : null
                 const dailyResult = human && winnerId.value === human.id
                     ? 'won'
                     : (human?.isEliminated ? 'eliminated' : 'lost')
                 const dailyTurns = humanStats ? humanStats.cardsPlayedTotal + humanStats.drawsTaken : 0
                 markDailyDone({
-                    date: dailyDate,
+                    date: dailyDate.value,
                     result: dailyResult,
                     turns: dailyTurns,
                     log: turnLog.value.join(''),
@@ -976,7 +959,7 @@ export const useGameStore = defineStore('game', () => {
         if (winnerId.value === humanPlayer.id) result = 'won'
         else if (humanPlayer.isEliminated) result = 'eliminated'
 
-        const gameId = dailyDate ? `daily-${dailyDate}` : `bot-${Date.now()}`
+        const gameId = dailyDate.value ? `daily-${dailyDate.value}` : `bot-${Date.now()}`
 
         await supabase.from('game_results').insert({
             game_id: gameId,
@@ -1008,7 +991,7 @@ export const useGameStore = defineStore('game', () => {
         currentPlayerIndex,
         direction,
         drawStack,
-        biggestKill,
+        dailyDate,
         botProfiles,
         turnLog,
         currentColor,

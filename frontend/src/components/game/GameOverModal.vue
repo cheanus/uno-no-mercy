@@ -82,18 +82,21 @@
           </button>
         </div>
 
-        <!-- Kill link — shown whether you won or lost, because dealing the
-             biggest stack of the game is the brag either way. -->
-        <div v-if="kill" class="kill-row">
-          <button
-            class="share-btn share-kill"
-            type="button"
-            :disabled="mintingKill"
-            @click="onShareKill"
-          >
-            <Skull class="share-icon-svg" :stroke-width="1.75" aria-hidden="true" />
-            {{ killLabel }}
-          </button>
+
+        <!-- Daily nudge — the game-over screen is the one surface every
+             player reads, so today's deal earns its comeback pitch here.
+             The parent decides eligibility (solo game, deal not yet played,
+             and never after the daily itself); this just renders. -->
+        <div v-if="daily" class="daily-nudge">
+          <div class="daily-nudge-text">
+            <span class="daily-nudge-title">
+              <Flame :size="14" :stroke-width="2.5" aria-hidden="true" />
+              TODAY'S DEAL
+              <span v-if="daily.streak > 0" class="daily-nudge-streak">{{ daily.streak }}-day streak</span>
+            </span>
+            <span class="daily-nudge-sub">The same shuffle for the whole world. One scored attempt.</span>
+          </div>
+          <button class="daily-nudge-btn" type="button" @click="$emit('play-daily')">PLAY</button>
         </div>
 
         <!-- Footer: small dismissible links, not heavy CTAs -->
@@ -109,12 +112,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
 import gsap from 'gsap'
-import { ImageDown, Skull } from 'lucide-vue-next'
+import { ImageDown, Flame } from 'lucide-vue-next'
 import { siX, siWhatsapp } from 'simple-icons'
 import { generateShareImage, shareOrDownload } from '../../utils/shareImage'
-import { killTier, newKillCode } from '../../utils/killCard'
-import { supabase } from '../../lib/supabase'
-import { useAuthStore } from '../../stores/authStore'
 import { track } from '../../utils/analytics'
 
 interface Stats {
@@ -143,15 +143,15 @@ const props = defineProps<{
   placement?: number | null
   totalPlayers?: number
   /**
-   * The biggest stack this player dealt, when it's worth bragging about. The
-   * parent decides eligibility (dealer must be the local player); this
-   * component just mints and shares the link.
+   * Today's-deal nudge. The parent decides eligibility (solo game, deal not
+   * yet played today, never after the daily itself); null hides the strip.
    */
-  kill?: { dealer: string; victim: string; amount: number } | null
+  daily?: { streak: number } | null
 }>()
 
 defineEmits<{
   (e: 'rematch'): void
+  (e: 'play-daily'): void
   (e: 'back-to-lobby'): void
   (e: 'upgrade-account'): void
 }>()
@@ -209,80 +209,6 @@ function sharePayload() {
   }
 }
 
-// --- Kill link -------------------------------------------------------------
-// Minted lazily: a row is only written when someone actually taps share, so an
-// unshared game costs nothing. The code is reused if they tap twice.
-const authStore = useAuthStore()
-const mintingKill = ref(false)
-const killUrl = ref<string | null>(null)
-const killShared = ref(false)
-
-const killLabel = computed(() => {
-  if (mintingKill.value) return '…'
-  if (killShared.value) return 'Link copied'
-  return `Share the +${props.kill?.amount ?? 0}`
-})
-
-async function mintKillUrl(): Promise<string | null> {
-  if (killUrl.value) return killUrl.value
-  const k = props.kill
-  if (!k) return null
-
-  const { data: userData } = await supabase.auth.getUser()
-  const userId = userData.user?.id
-  if (!userId) return null
-
-  // No .select() on purpose — see newKillCode(). The code is ours already, and
-  // asking for it back would need a SELECT policy the table deliberately lacks.
-  const code = newKillCode()
-  // In solo the human's seat is literally named "You", which reads as the
-  // reader in a shared link ("You stacked +22 on Scrap"). Swap in the actual
-  // profile name so the brag names the person who earned it.
-  const dealerName = k.dealer === 'You' ? authStore.username : k.dealer
-  const { error } = await supabase
-    .from('kill_cards')
-    .insert({
-      code,
-      dealer: dealerName.slice(0, 40),
-      victim: k.victim.slice(0, 40),
-      amount: k.amount,
-      tier: killTier(k.amount),
-      cards_played: props.stats?.cardsPlayed ?? 0,
-      user_id: userId,
-    })
-
-  if (error) return null
-  killUrl.value = `https://uno.caveallegory.cn/k/${code}`
-  return killUrl.value
-}
-
-async function onShareKill() {
-  if (mintingKill.value || !props.kill) return
-  mintingKill.value = true
-  try {
-    const url = await mintKillUrl()
-    if (!url) return
-    const text = `+${props.kill.amount} on ${props.kill.victim}. One turn. Beat that.`
-    track('share', { method: 'kill_link', content_type: props.mode === 'mp' ? 'mp_kill' : 'sp_kill' })
-
-    if (preferNativeShare() && navigator.share) {
-      try {
-        await navigator.share({ text: `${text}\n\n${url}` })
-        return
-      } catch {
-        // Dismissed the sheet on purpose — don't also copy behind their back.
-        return
-      }
-    }
-    await navigator.clipboard.writeText(`${text} ${url}`)
-    killShared.value = true
-  } catch {
-    // Offline, RLS refusal, clipboard denied — the modal stays usable and the
-    // button just doesn't confirm.
-  } finally {
-    mintingKill.value = false
-  }
-}
 
 async function onShareImage() {
   if (generatingImage.value) return
@@ -574,18 +500,6 @@ function confettiStyle(i: number) {
   gap: 0.5rem;
   margin-top: 0.85rem;
 }
-.kill-row {
-  display: flex;
-  margin-top: 0.5rem;
-}
-.share-kill {
-  border-color: rgba(255, 42, 42, 0.35);
-  color: rgba(255, 120, 120, 0.9);
-}
-.share-kill:hover:not(:disabled) {
-  border-color: rgba(255, 42, 42, 0.7);
-  color: #ff6b6b;
-}
 .share-btn {
   flex: 1;
   font-family: 'Chakra Petch', sans-serif;
@@ -618,6 +532,67 @@ function confettiStyle(i: number) {
 .share-image:disabled { opacity: 0.5; cursor: wait; }
 
 /* Footer links — minimal, doesn't compete with the primary */
+/* Daily nudge — hazard yellow, the daily/streak color zone */
+.daily-nudge {
+  margin-top: 0.85rem;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: linear-gradient(180deg, rgba(255, 204, 0, 0.05), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 204, 0, 0.14);
+  border-radius: var(--radius-md);
+  text-align: left;
+}
+.daily-nudge-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.daily-nudge-title {
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  color: #ffcc00;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.daily-nudge-streak {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 204, 0, 0.75);
+  border: 1px solid rgba(255, 204, 0, 0.25);
+  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
+}
+.daily-nudge-sub {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+.daily-nudge-btn {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  padding: 0.55rem 1rem;
+  background: transparent;
+  color: #ffcc00;
+  border: 1px solid rgba(255, 204, 0, 0.4);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+  flex-shrink: 0;
+}
+.daily-nudge-btn:hover {
+  border-color: rgba(255, 204, 0, 0.8);
+  color: #ffe066;
+}
+
 .footer-links {
   margin-top: 1.5rem;
   padding-top: 0.85rem;

@@ -146,6 +146,15 @@
               :class="{ mine: row.is_me }"
             >
               <span class="board-rank">{{ row.rank }}</span>
+              <Badge
+                v-if="dailyBadgeFor(row)?.badge"
+                :badge="dailyBadgeFor(row)!.badge"
+                :points="dailyBadgeFor(row)!.points"
+                :progress="dailyBadgeFor(row)!.progress"
+                size="mark"
+                link
+                class="board-badge"
+              />
               <!-- share_code only exists once the v2 SQL is installed, so the
                    name falls back to plain text rather than a dead button. -->
               <component
@@ -156,6 +165,7 @@
               >
                 {{ row.username }}
               </component>
+              <span v-if="flagEmoji(row.country)" class="board-flag" :title="row.country ?? ''">{{ flagEmoji(row.country) }}</span>
               <span
                 class="board-metric"
                 :class="row.result === 'won' ? 'board-metric--won' : 'board-metric--out'"
@@ -208,7 +218,7 @@
             <span class="mode-glyph mode-glyph--cyan"><Zap :size="17" :stroke-width="2.25" aria-hidden="true" /></span>
             <span class="mode-text">
               <span class="mode-name">{{ mpStore.loading ? 'Matching…' : 'Quick match' }}</span>
-              <span class="mode-hint">Dropped into a room with a stranger</span>
+              <span class="mode-hint">Join a public room - the game starts itself</span>
             </span>
             <ChevronRight class="mode-chev" :size="16" aria-hidden="true" />
           </button>
@@ -258,14 +268,22 @@
 
       <!-- Waiting room — after creating, before starting -->
       <div v-else-if="mpStore.gameStatus === 'waiting'" class="waiting-room">
+        <!-- Joined right as a game here ended: no seat in that game, so the
+             room reads as its waiting room and the next deal includes us. -->
+        <p v-if="mpStore.ghostInFinishedGame" class="just-ended-note">
+          A game just ended here - you're in for the next one.
+        </p>
         <div class="room-code-card">
           <span class="room-code-label">ROOM CODE</span>
           <span class="room-code-value">{{ mpStore.roomCode }}</span>
           <div class="room-code-actions">
-            <button class="code-action-btn" @click="copyLink">
-              <Copy v-if="!copied" class="code-action-icon" :stroke-width="2" aria-hidden="true" />
-              <Check v-else class="code-action-icon" :stroke-width="2.5" aria-hidden="true" />
-              {{ copied ? 'LINK COPIED' : 'COPY LINK' }}
+            <!-- The one invite affordance: the native share sheet where it
+                 exists (phones), the clipboard elsewhere. -->
+            <button class="code-action-btn" @click="shareInvite">
+              <Check v-if="copied" class="code-action-icon" :stroke-width="2.5" aria-hidden="true" />
+              <Share2 v-else-if="canNativeShare" class="code-action-icon" :stroke-width="2" aria-hidden="true" />
+              <Copy v-else class="code-action-icon" :stroke-width="2" aria-hidden="true" />
+              {{ copied ? 'LINK COPIED' : canNativeShare ? 'SHARE LINK' : 'COPY LINK' }}
             </button>
           </div>
           <!-- Same content, structured: the rule set is card metadata, so it
@@ -279,10 +297,14 @@
           </div>
         </div>
 
-        <div class="players-section">
-          <div class="players-count">
-            <span class="players-count-num">{{ mpStore.gamePlayers.length }}</span>
-            <span class="players-count-of">of 20 players</span>
+        <!-- The table: who is here, who is missing, and when it deals - one
+             surface, cyan-zoned like every multiplayer element. -->
+        <section class="table-card">
+          <div class="table-head">
+            <span class="table-label">AT THE TABLE</span>
+            <!-- Connected players, matching the solo CTA and the server's
+                 own start gate - roster ghosts are seats, not people. -->
+            <span class="table-count">{{ mpStore.presentUserIds.length }}<span class="table-count-cap"> / 20</span></span>
           </div>
 
           <div class="players-list">
@@ -291,24 +313,28 @@
               :key="player.id"
               class="player-chip"
             >
-              <div class="player-avatar">
-                {{ player.name?.charAt(0) }}
+              <!-- The tier shield is the avatar (the shared Badge carries the
+                   hover tooltip); the letter circle is only the no-data
+                   fallback, same contract as the in-game seats. -->
+              <div class="seat-avatar-wrap">
+                <Badge
+                  v-if="seatBadges[player.user_id]"
+                  :badge="seatBadges[player.user_id]!.badge"
+                  :points="seatBadges[player.user_id]!.points"
+                  :progress="seatBadges[player.user_id]!.progress"
+                  size="mark"
+                  link
+                  class="seat-avatar"
+                />
+                <div v-else class="player-avatar">
+                  {{ player.name?.charAt(0) }}
+                </div>
                 <span
                   class="presence-dot"
                   :class="{ connected: isPlayerConnected(player.user_id) }"
                   :title="isPlayerConnected(player.user_id) ? 'Connected' : 'Connecting…'"
                 ></span>
               </div>
-              <!-- Their equipped card back — the show-off surface. Explicit
-                   colors so an unset skin reads as the default, never as
-                   the viewer's own. -->
-              <CardBack
-                class="seat-skin"
-                :size="{ width: 20, height: 28 }"
-                :accent="skinColors(seatSkins[player.user_id]).accent"
-                :stripe="skinColors(seatSkins[player.user_id]).stripe"
-                aria-hidden="true"
-              />
               <!-- My own seat is renamable; others render plain. -->
               <input
                 v-if="player.user_id === authStore.user?.id && editingName && editTarget === 'room'"
@@ -331,14 +357,6 @@
                 <Pencil class="seat-edit-icon" :stroke-width="2" aria-hidden="true" />
               </button>
               <span v-else class="player-name">{{ player.name }}</span>
-              <span
-                v-if="seatRanks[player.user_id]"
-                class="rank-chip"
-                :style="{ color: seatRanks[player.user_id]!.color, borderColor: seatRanks[player.user_id]!.color }"
-                :title="`Rank: ${seatRanks[player.user_id]!.title}`"
-              >
-                {{ seatRanks[player.user_id]!.title.toUpperCase() }}
-              </span>
               <span
                 v-if="voiceStore.voiceUserIds.has(player.user_id)"
                 class="voice-dot"
@@ -374,50 +392,87 @@
                 <X class="player-kick-icon" :stroke-width="2.5" aria-hidden="true" />
               </button>
             </div>
-            <div
-              v-if="mpStore.gamePlayers.length < 10"
-              class="player-chip player-chip-empty"
-            >
-              <div class="player-avatar empty">+</div>
-              <span class="player-name muted">Waiting…</span>
-            </div>
+            <template v-if="mpStore.gamePlayers.length < 10">
+              <!-- Solo shows a row of open seats — an empty table reads as an
+                   invitation, one lone chip reads as a dead room. -->
+              <div
+                v-for="i in (soloWaiting ? 3 : 1)"
+                :key="`empty-${i}`"
+                class="player-chip player-chip-empty"
+                :class="{ 'seat-pulse': soloWaiting }"
+                :style="soloWaiting ? { animationDelay: `${(i - 1) * 0.5}s` } : undefined"
+              >
+                <div class="player-avatar empty">+</div>
+                <span class="player-name muted">Waiting…</span>
+              </div>
+            </template>
           </div>
-        </div>
+
+          <!-- Public rooms deal themselves once two players are seated; the
+               server owns the clock, this only renders it. -->
+          <AutoStartRing
+            v-if="mpStore.autoStart"
+            class="table-ring"
+            :deadline="mpStore.autoStart.deadline"
+            :paused="mpStore.autoStart.paused"
+          />
+
+          <!-- The wait teaches the game; the tip lives with the table. -->
+          <Transition name="tip-fade" mode="out-in">
+            <p v-if="soloWaiting" :key="tipIndex" class="solo-tip">
+              <span class="solo-tip-tag">WHILE YOU WAIT</span>
+              {{ WAIT_TIPS[tipIndex] }}
+            </p>
+          </Transition>
+        </section>
 
         <div class="waiting-actions">
-          <div v-if="voiceStore.available" class="waiting-voice">
-            <VoiceMicCluster :can-moderate="mpStore.isHost" />
-            <span class="waiting-voice-hint">Talk while you play</span>
-          </div>
-          <p
-            v-if="mpStore.isHost && mpStore.gamePlayers.length < 2"
-            class="waiting-nudge"
-          >
-            Share the code above to bring a friend in — the game starts the moment they join.
-          </p>
+          <!-- Exactly one primary at a time: the room's next action. A state
+               you cannot act on is a status line, never a dead red slab.
+               Inviting lives on the room card's share button - not a second
+               CTA down here. -->
           <Button
-            v-if="mpStore.isHost"
+            v-if="mpStore.isHost && mpStore.presentUserIds.length >= 2"
             variant="primary"
             size="lg"
             block
-            :disabled="mpStore.gamePlayers.length < 2"
             @click="startGame"
           >
-            {{
-              mpStore.gamePlayers.length < 2
-                ? 'WAITING FOR PLAYERS…'
-                : `START GAME (${mpStore.gamePlayers.length})`
-            }}
+            START GAME ({{ mpStore.presentUserIds.length }})
           </Button>
           <p v-else class="waiting-text">
-            Waiting for host to start the game…
+            {{ mpStore.isHost ? 'Waiting for players…' : 'Waiting for the host to start the game…' }}
           </p>
+          <!-- One voice message at a time: the discovery nudge takes the
+               row's place; dismissing it swaps the button back in. -->
+          <div v-if="voiceStore.available" class="waiting-voice">
+            <VoiceMicCluster :can-moderate="mpStore.isHost" nudge-inline hint="Talk while you play" />
+          </div>
+          <!-- Alone, but people are waiting elsewhere: offer the fullest room
+               rather than making "leave" or "play a bot" the only ways out. -->
+          <button
+            v-if="rescueTable"
+            class="rescue-row"
+            type="button"
+            :disabled="mpStore.loading"
+            @click="joinRescueTable"
+          >
+            <Users class="rescue-glyph" :size="15" :stroke-width="2.25" aria-hidden="true" />
+            <span class="rescue-text">
+              {{ rescueTable.players === 1 ? '1 player is' : `${rescueTable.players} players are` }}
+              waiting in another room
+            </span>
+            <span class="rescue-cta">JOIN THEM</span>
+          </button>
           <div class="waiting-escape">
             <button class="leave-link" @click="showLeaveConfirm = true">LEAVE ROOM</button>
             <span class="waiting-sep">·</span>
             <button class="leave-link" @click="playBotInstead">PLAY VS BOT INSTEAD</button>
           </div>
         </div>
+
+        <!-- Quick chat doubles as the warm-up toy while the countdown runs -->
+        <QuickChat />
       </div>
     </div>
 
@@ -456,18 +511,21 @@
             <h2 class="join-modal-title">JOIN GAME</h2>
             <p class="join-modal-desc">Enter the 6-character room code</p>
 
+            <!-- The old placeholder was ABC123, which taught the exact typo that
+                 breaks joins: codes never contain 1. -->
             <input
               v-model="joinCode"
               type="text"
-              placeholder="ABC123"
+              placeholder="BQ7K2M"
               maxlength="6"
               class="room-input"
+              @input="joinCodeError = ''"
               @keyup.enter="joinGame"
               autofocus
             />
 
-            <div v-if="mpStore.error" class="error-banner">
-              {{ mpStore.error }}
+            <div v-if="joinCodeError || mpStore.error" class="error-banner">
+              {{ joinCodeError || mpStore.error }}
             </div>
 
             <div class="join-modal-actions">
@@ -502,7 +560,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { Copy, Check, Flame, Pencil, X, Zap, Hash, Bot, ChevronRight, Minus, Skull, Users, HelpCircle, ChevronDown } from 'lucide-vue-next'
+import { Copy, Check, Flame, Pencil, X, Zap, Hash, Bot, ChevronRight, Minus, Skull, Users, HelpCircle, ChevronDown, Share2 } from 'lucide-vue-next'
 import { useRetentionStore } from '../stores/retentionStore'
 import {
     getDailyRecord, fetchServerDailyRecord, dailyGridCells, buildDailyShareText,
@@ -510,13 +568,16 @@ import {
 import { localDateString } from '../utils/seededRng'
 import { generateDailyShareImage, shareOrDownload } from '../utils/shareImage'
 import { useLeaderboard } from '../composables/useLeaderboard'
+import { flagEmoji } from '../utils/country'
 import { useLiveTables } from '../composables/useLiveTables'
 import { nextBot, ladderProgress, isLadderComplete } from '../utils/botLadder'
 import { navigate } from '../utils/routes'
 import { track } from '../utils/analytics'
-import { useRanks } from '../composables/useRanks'
-import { skinColors } from '../utils/cosmetics'
-import CardBack from './game/CardBack.vue'
+import { isRoomCode, normalizeRoomCode, roomCodeProblem } from '@roomCode'
+import { useBadges } from '../composables/useBadges'
+import Badge from './Badge.vue'
+import AutoStartRing from './AutoStartRing.vue'
+import QuickChat from './QuickChat.vue'
 import { vFocusRing } from '../directives/focusRing'
 import { preloadCardImages } from '../utils/preloadCardImages'
 import { useAuthStore } from '../stores/authStore'
@@ -641,20 +702,28 @@ function openProfile(row: { share_code?: string | null }) {
 // rpc fails and the VIEW LEADERBOARD link never renders.
 onMounted(() => { void lb.fetchBoards() })
 
-// Equipped skins per seat, straight from live presence (server echoes what
-// each client reported at auth).
-const seatSkins = computed<Record<string, string | undefined>>(() =>
-  Object.fromEntries(mpStore.presence.map(p => [p.userId, p.skin])),
-)
-
-// Rank chips for waiting-room seats. Being seen by rank is the point of
-// having one — feature-detects until supabase/ranks.sql is installed.
-const { ranks: seatRanks, fetchRanks } = useRanks()
+// Badge chips for waiting-room seats. Being seen by badge is the point of
+// having one — feature-detects until supabase/badges.sql is installed.
+const { badges: seatBadges, fetchBadges } = useBadges()
 watch(
   () => mpStore.gamePlayers.map(p => p.user_id),
-  (ids) => { if (ids.length) void fetchRanks(ids) },
+  (ids) => { if (ids.length) void fetchBadges(ids) },
   { immediate: true },
 )
+
+// Badges for the "Today's top" daily board.
+const { badges: dailyBadges, fetchBadges: fetchDailyBadges } = useBadges()
+watch(
+  () => lb.daily.value.map(r => r.user_id),
+  (ids) => {
+    const real = ids.filter((x): x is string => !!x)
+    if (real.length) void fetchDailyBadges(real)
+  },
+  { immediate: true },
+)
+function dailyBadgeFor(row: { user_id?: string | null }) {
+  return row.user_id ? dailyBadges.value[row.user_id] : undefined
+}
 const voiceStore = useVoiceStore()
 
 const showJoinModal = ref(false)
@@ -666,6 +735,7 @@ const editingName = ref(false)
 const editTarget = ref<'bar' | 'room' | null>(null)
 const nameInput = ref('')
 const joinCode = ref('')
+const joinCodeError = ref('')
 const copied = ref(false)
 
 // When the page loads with ?join=ABCDEF, pre-fill the join input and
@@ -689,7 +759,7 @@ onMounted(() => {
   // shape is plausible. Anything weird falls through to the user
   // opening the join modal themselves.
   if (mpStore.currentGame) return
-  if (!/^[A-Z0-9]{4,8}$/.test(code)) return
+  if (!isRoomCode(code)) return
 
   joinCode.value = code
   void mpStore.joinGame(code, 'link').then((res) => {
@@ -813,7 +883,18 @@ async function handleQuickMatch() {
 async function joinGame() {
   if (mpStore.loading) return
   roomEnded.value = false
-  const result = await mpStore.joinGame(joinCode.value)
+
+  // Reject a bad code here instead of letting the server's route miss it: that
+  // path answers with a bare 404, which the browser reports as an anonymous
+  // socket close, leaving nothing to show the player.
+  const problem = roomCodeProblem(joinCode.value)
+  if (problem) {
+    joinCodeError.value = problem
+    return
+  }
+  joinCodeError.value = ''
+
+  const result = await mpStore.joinGame(normalizeRoomCode(joinCode.value))
   if (result || mpStore.error === 'Room not found') {
     showJoinModal.value = false
     joinCode.value = ''
@@ -921,6 +1002,85 @@ async function confirmSignOut() {
 }
 
 // Auto-join URL friends tap to drop straight into the room.
+// --- Solo waiter: the room's one job is to fill itself ---
+
+const WAIT_TIPS = [
+  'Stack a draw card on a draw card to pass the pile along - it grows until someone eats the whole thing.',
+  'Down to one card? Call "Mercy!" fast. Get caught silent and you draw 10.',
+  'Hit 25 cards in hand and you are eliminated on the spot. No mercy.',
+  'A 7 lets you swap hands with any player. A 0 rotates every hand around the table.',
+  'Wild Color Roulette makes someone draw until they hit the called color.',
+]
+const tipIndex = ref(0)
+let tipTimer: ReturnType<typeof setInterval> | null = null
+
+// Connected players, not roster size: a joiner who closed the tab leaves a
+// disconnected seat behind, and someone with only ghosts for company is
+// exactly who needs the invite CTA.
+const soloWaiting = computed(() =>
+  mpStore.gameStatus === 'waiting' && mpStore.presentUserIds.length === 1)
+
+// Someone alone in a waiting room leaves after about half a minute (GA, 30 days
+// to 2026-08-14: 207 players left from the lobby phase, 31s average in room).
+// The lobby is already polling which public rooms have people in them, so the
+// dead end can offer company instead of only the exits. This room is excluded —
+// quick match hosts publicly, so we would otherwise offer the player their own
+// empty table.
+const rescueTable = computed(() => {
+  if (!soloWaiting.value) return null
+  return [...live.joinable.value]
+    .filter(t => t.code !== mpStore.roomCode && t.players > 0)
+    .sort((a, b) => b.players - a.players)[0] ?? null
+})
+
+// Leave before sitting down elsewhere, or the abandoned room lingers in the
+// directory advertising a player who is no longer in it.
+async function joinRescueTable() {
+  const target = rescueTable.value
+  if (!target || mpStore.loading) return
+  track('mp_lobby_rescue_taken', { players: target.players })
+  await mpStore.leaveGame()
+  const joined = await mpStore.joinGame(target.code, 'live')
+  // It may have filled or started between the poll and the tap.
+  if (!joined) await live.refresh()
+}
+
+watch(soloWaiting, (solo) => {
+  if (solo && !tipTimer) {
+    tipTimer = setInterval(() => {
+      tipIndex.value = (tipIndex.value + 1) % WAIT_TIPS.length
+    }, 6000)
+  } else if (!solo && tipTimer) {
+    clearInterval(tipTimer)
+    tipTimer = null
+  }
+}, { immediate: true })
+
+onUnmounted(() => {
+  if (tipTimer) clearInterval(tipTimer)
+})
+
+const canNativeShare = typeof navigator !== 'undefined' && !!navigator.share
+
+/** Native share sheet where it exists (the mobile path); copy-link elsewhere. */
+async function shareInvite() {
+  if (navigator.share) {
+    try {
+      await navigator.share({
+        title: 'Open Mercy',
+        text: 'Sit down - the game starts the moment you join.',
+        url: inviteUrl(),
+      })
+      return
+    } catch (e) {
+      // Dismissing the sheet is a choice; any other failure (no share
+      // target, unsupported payload) still deserves the copy fallback.
+      if ((e as Error)?.name === 'AbortError') return
+    }
+  }
+  copyLink()
+}
+
 function inviteUrl() {
   const u = new URL(window.location.href)
   u.search = ''
@@ -1172,6 +1332,17 @@ function copyLink() {
   color: var(--text-muted);
 }
 
+.board-badge {
+  flex: none;
+  vertical-align: -2px;
+}
+
+.board-flag {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  line-height: 1;
+}
+
 .board-name {
   flex: 1;
   min-width: 0;
@@ -1328,23 +1499,6 @@ function copyLink() {
 .daily-result {
   color: rgba(255, 204, 0, 0.85);
   letter-spacing: 0.06em;
-}
-
-.seat-skin {
-  flex-shrink: 0;
-  border-radius: 3px;
-  box-shadow: none;
-}
-
-.rank-chip {
-  font-family: var(--font-mono);
-  font-size: 0.6rem;
-  letter-spacing: 0.12em;
-  border: 1px solid;
-  border-radius: 999px;
-  padding: 1px 8px;
-  white-space: nowrap;
-  opacity: 0.85;
 }
 
 .lb-link {
@@ -1871,6 +2025,17 @@ function copyLink() {
   align-items: center;
 }
 
+.just-ended-note {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
 .room-code-card {
   display: flex;
   flex-direction: column;
@@ -1965,26 +2130,52 @@ function copyLink() {
   letter-spacing: 0.2em;
 }
 
-.players-section {
+/* The table: one surface for seats, clock and tips - cyan-zoned, the
+   multiplayer color, mirroring the hazard-zoned room-code card above it. */
+.table-card {
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
+  /* Extra air above: the boundary between the room card and the table is
+     the page's one big seam - it gets double the row rhythm (24px gap +
+     24px margin), matching the approved wireframe. */
+  margin-top: var(--spacing-6);
+  padding: var(--spacing-4);
+  background: rgba(0, 243, 255, 0.03);
+  border: 1px solid rgba(0, 243, 255, 0.16);
+  border-radius: var(--radius-md);
 }
 
-.players-count {
-  text-align: center;
+.table-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.table-label {
   font-family: var(--font-mono);
-  color: var(--text-muted);
-  letter-spacing: 0.2em;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  letter-spacing: 0.3em;
+  color: var(--color-neon-blue);
 }
 
-.players-count-num {
-  color: var(--text-primary);
+.table-count {
   font-family: var(--font-display);
   font-size: var(--text-lg);
-  margin-right: var(--spacing-2);
+  color: var(--text-primary);
+}
+
+.table-count-cap {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.15em;
+  color: var(--text-muted);
+}
+
+.table-ring {
+  align-self: center;
+  padding-top: var(--spacing-2);
 }
 
 .players-list {
@@ -2118,8 +2309,15 @@ function copyLink() {
   max-width: 60ch;
 }
 
-.player-avatar {
+.seat-avatar-wrap {
   position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.seat-avatar :deep(.badge-emblem) {
+  width: 28px;
+  height: 28px;
 }
 
 .presence-dot {
@@ -2143,14 +2341,86 @@ function copyLink() {
   .mode-desc { line-height: 1.8; }
 }
 
-.waiting-nudge {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+/* Rides inside the table card: a hairline-separated footer, not another
+   floating box (same treatment as the room card's rules footer). */
+.solo-tip {
+  margin: 0;
+  padding: var(--spacing-3) 0 0;
+  width: 100%;
+  border-top: 1px solid rgba(0, 243, 255, 0.12);
+  font-size: var(--text-sm);
   color: var(--text-secondary);
-  text-align: center;
   line-height: 1.5;
-  margin: 0 0 var(--spacing-3);
-  max-width: 34ch;
+  text-align: center;
+}
+
+.solo-tip-tag {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  color: var(--color-hazard, #ffcc00);
+  margin-bottom: var(--spacing-1);
+}
+
+.tip-fade-enter-active,
+.tip-fade-leave-active {
+  transition: opacity 0.35s ease;
+}
+.tip-fade-enter-from,
+.tip-fade-leave-to {
+  opacity: 0;
+}
+
+.seat-pulse {
+  animation: seat-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes seat-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.8; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seat-pulse { animation: none; }
+}
+
+/* Neon cyan: this is a multiplayer action, same zone as quick match. */
+.rescue-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  margin-top: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  background: rgba(0, 243, 255, 0.06);
+  border: 1px solid rgba(0, 243, 255, 0.22);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.rescue-row:hover:not(:disabled) {
+  background: rgba(0, 243, 255, 0.1);
+  border-color: rgba(0, 243, 255, 0.45);
+}
+
+.rescue-row:disabled { opacity: 0.6; cursor: default; }
+
+.rescue-glyph { color: var(--color-neon-blue); flex-shrink: 0; }
+
+.rescue-text { flex: 1; min-width: 0; }
+
+.rescue-cta {
+  color: var(--color-neon-blue);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .waiting-escape {
@@ -2176,28 +2446,6 @@ function copyLink() {
   display: flex;
   align-items: center;
   gap: var(--spacing-3);
-}
-
-/* The discovery nudge is right-anchored for the in-game top bar; here the
-   button sits mid-page, so anchor it left instead of letting it clip
-   off-screen. */
-.waiting-voice :deep(.voice-nudge) {
-  right: auto;
-  left: 0;
-}
-
-/* The nudge is an overlay hung below the mic button. Over the game board
-   that's free space; in this column it lands exactly on the nudge text and
-   button below, so reserve its footprint for the one render it's visible. */
-.waiting-voice:has(.voice-nudge) {
-  margin-bottom: 64px;
-}
-
-.waiting-voice-hint {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.1em;
-  color: var(--text-secondary);
 }
 
 .seat-voice-btn {

@@ -7,7 +7,7 @@
   <div
     class="opponent-card"
     :data-uid="uid"
-    :class="{ active: isActive, selectable: isSelectable, eliminated: isEliminated, disconnected: isDisconnected }"
+    :class="{ active: isActive, selectable: isSelectable, eliminated: isEliminated, disconnected: isDisconnected, danger: !isEliminated && cardCount >= 20 }"
     :role="isSelectable ? 'button' : undefined"
     :tabindex="isSelectable ? 0 : undefined"
     :aria-label="`${name}, ${cardCount} cards${isActive ? ', current turn' : ''}`"
@@ -15,7 +15,15 @@
     @keydown.enter.prevent="isSelectable && $emit('click')"
     @keydown.space.prevent="isSelectable && $emit('click')"
   >
-    <div class="avatar" :class="{ 'avatar-active': isActive, speaking: isSpeaking }">{{ name.charAt(0).toUpperCase() }}</div>
+    <Badge
+      v-if="badge"
+      :badge="badge"
+      :points="badgePoints"
+      :progress="badgeProgress"
+      size="mark"
+      class="seat-avatar"
+    />
+    <div v-else class="avatar" :class="{ 'avatar-active': isActive, speaking: isSpeaking }">{{ name.charAt(0).toUpperCase() }}</div>
     <div class="opponent-info">
       <span class="name">{{ name }}
         <span v-if="inVoice" class="voice-dot" :class="{ speaking: isSpeaking }" title="In voice"></span>
@@ -52,11 +60,16 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import Badge from '../Badge.vue'
+import type { Badge as BadgeType, Progress } from '../../utils/badges'
 
 const props = defineProps<{
   name: string
   cardCount: number
   uid?: string
+  badge?: BadgeType
+  badgePoints?: number
+  badgeProgress?: Progress
   isActive?: boolean
   isEliminated?: boolean
   isDisconnected?: boolean

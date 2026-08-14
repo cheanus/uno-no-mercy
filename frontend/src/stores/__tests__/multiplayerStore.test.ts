@@ -604,41 +604,151 @@ describe('join failures are tracked from every connect entry point', () => {
         return FakeWebSocket.instances[FakeWebSocket.instances.length - 1]!
     }
 
-    it('tracks a host who cannot reach the room they just created', async () => {
-        vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ code: 'NEWRM1' }) }))
-        const mp = useMultiplayerStore()
-        const creating = mp.createGame()
-        const ws = await firstSocket()
-        ws.fail(1006)
+    async function socketNo(n: number) {
+        for (let i = 0; i < 60 && FakeWebSocket.instances.length < n; i++) await Promise.resolve()
+        expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(n)
+        return FakeWebSocket.instances[n - 1]!
+    }
 
-        expect(await creating).toBeNull()
-        expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1006', attempt: 1, method: 'created' })
+    it('retries a host who cannot reach the room they just created', async () => {
+        vi.useFakeTimers()
+        try {
+            vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ code: 'NEWRM1' }) }))
+            const mp = useMultiplayerStore()
+            const creating = mp.createGame('official')
+            const ws = await firstSocket()
+            ws.fail(1006)
+            await vi.advanceTimersByTimeAsync(0)
+            await vi.advanceTimersByTimeAsync(2_000)
+
+            // The host's own room is reachable on the second try — a cold
+            // Durable Object costs a reconnect, not the whole game.
+            const ws2 = await socketNo(2)
+            ws2.open()
+            ws2.receive({ t: 'hello', roomCode: 'NEWRM1', userId: 'me', hostUserId: 'me' })
+            ws2.receive({ t: 'snapshot', seq: 0, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+
+            expect(await creating).not.toBeNull()
+            expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1006', attempt: 1, method: 'created' })
+            expect(track).toHaveBeenCalledWith('mp_room_joined', { method: 'created' })
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
-    it('tracks a quick-match that hosts a public room but cannot connect', async () => {
-        vi.stubGlobal('fetch', async (url: string) =>
-            String(url).includes('public-rooms')
-                ? { ok: true, json: async () => [] }
-                : { ok: true, json: async () => ({ code: 'QMRM01' }) })
-        const mp = useMultiplayerStore()
-        const matching = mp.quickMatch()
-        const ws = await firstSocket()
-        ws.fail(1006)
+    it('gives up on a created room after the retry also fails', async () => {
+        vi.useFakeTimers()
+        try {
+            vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ({ code: 'NEWRM2' }) }))
+            const mp = useMultiplayerStore()
+            const creating = mp.createGame('official')
+            const ws = await firstSocket()
+            ws.fail(1006)
+            await vi.advanceTimersByTimeAsync(0)
+            await vi.advanceTimersByTimeAsync(2_000)
 
-        expect(await matching).toBeNull()
-        expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1006', attempt: 1, method: 'quick_match' })
+            const ws2 = await socketNo(2)
+            ws2.fail(1011)
+
+            expect(await creating).toBeNull()
+            expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1006', attempt: 1, method: 'created' })
+            expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1011', attempt: 2, method: 'created' })
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
-    it('tracks a refresh into a room that has since closed', async () => {
-        fakeStorage.store['uno_mp_room'] = 'OLDRM1'
+    it('retries a quick-match that hosts a public room but cannot connect', async () => {
+        vi.useFakeTimers()
+        try {
+            vi.stubGlobal('fetch', async (url: string) =>
+                String(url).includes('public-rooms')
+                    ? { ok: true, json: async () => [] }
+                    : { ok: true, json: async () => ({ code: 'QMRM01' }) })
+            const mp = useMultiplayerStore()
+            const matching = mp.quickMatch()
+            const ws = await firstSocket()
+            ws.fail(1006)
+            await vi.advanceTimersByTimeAsync(0)
+            await vi.advanceTimersByTimeAsync(2_000)
+
+            const ws2 = await socketNo(2)
+            ws2.fail(1011)
+
+            expect(await matching).toBeNull()
+            expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1006', attempt: 1, method: 'quick_match' })
+            expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1011', attempt: 2, method: 'quick_match' })
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('reports a refresh into a closed room as an expiry, not a join failure', async () => {
+        fakeStorage.store['uno_mp_room'] = JSON.stringify({ code: 'DEADRM', at: Date.now() })
         const mp = useMultiplayerStore()
         const restoring = mp.restoreActiveGame()
         const ws = await firstSocket()
         ws.receive({ t: 'error', code: 'room-not-found' })
 
         await restoring
-        expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'Room not found', attempt: 1, method: 'restore' })
+        // A GC'd room is the normal end of a room's life. Counting it as a join
+        // failure made restore the biggest bucket in that metric and buried the
+        // failures a player actually asked for.
+        expect(track).toHaveBeenCalledWith('mp_restore_expired')
+        expect(track).not.toHaveBeenCalledWith('mp_join_failed', expect.objectContaining({ method: 'restore' }))
         // The dead room is forgotten so the next refresh doesn't retry it.
+        expect(fakeStorage.store['uno_mp_room']).toBeUndefined()
+    })
+
+    it('still reports a restore that failed on transport, not on a verdict', async () => {
+        fakeStorage.store['uno_mp_room'] = JSON.stringify({ code: 'DROPRM', at: Date.now() })
+        const mp = useMultiplayerStore()
+        const restoring = mp.restoreActiveGame()
+        const ws = await firstSocket()
+        ws.fail(1006)
+
+        await restoring
+        expect(track).toHaveBeenCalledWith('mp_join_failed', { reason: 'ws_closed_1006', attempt: 1, method: 'restore' })
+        expect(track).not.toHaveBeenCalledWith('mp_restore_expired')
+    })
+})
+
+/**
+ * A bare code with no timestamp was retried on every visit forever, so a tab
+ * closed mid-game produced a "failed join" days later that no user ever saw. That
+ * was 43% of all recorded join failures.
+ */
+describe('the stored room expires', () => {
+    it('still restores a room stored moments ago', async () => {
+        fakeStorage.store['uno_mp_room'] = JSON.stringify({ code: 'DEADRM', at: Date.now() - 60_000 })
+        const mp = useMultiplayerStore()
+        void mp.restoreActiveGame()
+
+        // Reaching the point of opening a socket is all this needs to prove.
+        for (let i = 0; i < 60 && FakeWebSocket.instances.length === 0; i++) await Promise.resolve()
+        expect(FakeWebSocket.instances.length).toBeGreaterThan(0)
+    })
+
+    it('ignores a room stored hours ago, without recording a failure', async () => {
+        fakeStorage.store['uno_mp_room'] = JSON.stringify({
+            code: 'DEADRM',
+            at: Date.now() - 3 * 60 * 60 * 1000,
+        })
+        const mp = useMultiplayerStore()
+
+        await mp.restoreActiveGame()
+
+        expect(track).not.toHaveBeenCalledWith('mp_join_failed', expect.anything())
+        expect(fakeStorage.store['uno_mp_room']).toBeUndefined()
+    })
+
+    it('drops an undateable entry written by an older build', async () => {
+        fakeStorage.store['uno_mp_room'] = 'DEADRM'
+        const mp = useMultiplayerStore()
+
+        await mp.restoreActiveGame()
+
+        expect(track).not.toHaveBeenCalledWith('mp_join_failed', expect.anything())
         expect(fakeStorage.store['uno_mp_room']).toBeUndefined()
     })
 })
@@ -734,12 +844,297 @@ describe('elimination and spectating', () => {
     })
 })
 
+/**
+ * The insta-defeat bug: the public-rooms pool could serve a room whose game
+ * had already ended. The joiner was seated with no seat in the dead game and
+ * instantly rendered someone else's game-over. These tests pin every client
+ * layer of the fix; the directory filter is the server layer.
+ */
+describe('quick match never sits down in a finished room', () => {
+    function finishedGhostView(): PersonalView {
+        // A finished game between two strangers — 'me' has no seat in it.
+        return playingView({
+            status: 'finished',
+            you: null,
+            currentPlayerId: null,
+            winnerId: 'opp',
+            players: [
+                { userId: 'opp', name: 'RIVAL', seat: 0, handCount: 0, isEliminated: false, connected: true, calledUno: false },
+                { userId: 'opp2', name: 'THIRD', seat: 1, handCount: 9, isEliminated: true, connected: true, calledUno: false },
+            ],
+        })
+    }
+
+    async function socketAt(n: number) {
+        for (let i = 0; i < 60 && FakeWebSocket.instances.length < n; i++) await Promise.resolve()
+        expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(n)
+        return FakeWebSocket.instances[n - 1]!
+    }
+
+    it('skips a dead room and joins the next open one', async () => {
+        vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ['DEAD01', 'OPEN02'] }))
+        const mp = useMultiplayerStore()
+        const matching = mp.quickMatch()
+
+        // First room in the pool: game already over, I was never in it.
+        const dead = await socketAt(1)
+        dead.open()
+        dead.receive({ t: 'hello', roomCode: 'DEAD01', userId: 'me', hostUserId: 'opp' })
+        dead.receive({ t: 'snapshot', seq: 40, game: finishedGhostView() })
+
+        // The store walks away and tries the next code.
+        const open = await socketAt(2)
+        open.open()
+        open.receive({ t: 'hello', roomCode: 'OPEN02', userId: 'me', hostUserId: 'opp' })
+        open.receive({ t: 'presence', players: [{ userId: 'me', name: 'TESTER', connected: true }] })
+        open.receive({ t: 'snapshot', seq: 0, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+
+        expect(await matching).toBe('OPEN02')
+        expect(dead.readyState).toBe(3)
+        expect(mp.roomCode).toBe('OPEN02')
+        expect(mp.currentGame?.status).toBe('waiting')
+        expect(JSON.parse(localStorage.getItem('uno_mp_room')!).code).toBe('OPEN02')
+    })
+
+    it('renders the waiting room, never the game-over, for a seatless joiner', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'presence', players: [
+            { userId: 'me', name: 'TESTER', connected: true },
+            { userId: 'opp', name: 'RIVAL', connected: true },
+        ] })
+        ws.receive({ t: 'snapshot', seq: 41, game: finishedGhostView() })
+
+        // Ghost in a finished game → treat the room as its waiting room; the
+        // next deal seats everyone connected, ghost included.
+        expect(mp.currentGame?.status).toBe('waiting')
+        expect(mp.gamePlayers.map(p => p.name).sort()).toEqual(['RIVAL', 'TESTER'])
+    })
+
+    it('a player who actually sat in the finished game still sees its result', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 42, game: playingView({ status: 'finished', winnerId: 'opp', currentPlayerId: null }) })
+
+        expect(mp.currentGame?.status).toBe('finished')
+    })
+
+    it('a restore that lands in a finished game it never sat in forgets the room', async () => {
+        fakeStorage.store['uno_mp_room'] = JSON.stringify({ code: 'DEAD01', at: Date.now() })
+        const mp = useMultiplayerStore()
+        const restoring = mp.restoreActiveGame()
+
+        const ws = await socketAt(1)
+        ws.open()
+        ws.receive({ t: 'hello', roomCode: 'DEAD01', userId: 'me', hostUserId: 'opp' })
+        ws.receive({ t: 'snapshot', seq: 40, game: finishedGhostView() })
+        await restoring
+
+        expect(mp.currentGame).toBeNull()
+        expect(mp.roomCode).toBe('')
+        expect(fakeStorage.store['uno_mp_room']).toBeUndefined()
+        expect(ws.readyState).toBe(3)
+    })
+
+    it('a superseded restore attempt does not wipe the room that superseded it', async () => {
+        fakeStorage.store['uno_mp_room'] = JSON.stringify({ code: 'OLDRM1', at: Date.now() })
+        const mp = useMultiplayerStore()
+        const restoring = mp.restoreActiveGame()
+        for (let i = 0; i < 60 && FakeWebSocket.instances.length === 0; i++) await Promise.resolve()
+
+        // The user out-clicks the slow restore and joins a fresh room.
+        const joining = mp.joinGame('FRESH2')
+        for (let i = 0; i < 20 && FakeWebSocket.instances.length < 2; i++) await Promise.resolve()
+        const fresh = FakeWebSocket.instances[1]!
+        fresh.open()
+        fresh.receive({ t: 'hello', roomCode: 'FRESH2', userId: 'me', hostUserId: 'me' })
+        fresh.receive({ t: 'presence', players: [{ userId: 'me', name: 'TESTER', connected: true }] })
+        fresh.receive({ t: 'snapshot', seq: 0, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+        await joining
+        await restoring
+
+        // The restore resolved as superseded: no reset, no phantom failure,
+        // and the fresh room's stored code survives.
+        expect(mp.roomCode).toBe('FRESH2')
+        expect(mp.currentGame?.status).toBe('waiting')
+        expect(JSON.parse(fakeStorage.store['uno_mp_room']!).code).toBe('FRESH2')
+        expect(track).not.toHaveBeenCalledWith('mp_join_failed', expect.objectContaining({ method: 'restore' }))
+    })
+
+    it('the connect timeout on a superseded socket stands down too', async () => {
+        vi.useFakeTimers()
+        try {
+            fakeStorage.store['uno_mp_room'] = JSON.stringify({ code: 'OLDRM1', at: Date.now() })
+            const mp = useMultiplayerStore()
+            const restoring = mp.restoreActiveGame()
+            for (let i = 0; i < 60 && FakeWebSocket.instances.length === 0; i++) await Promise.resolve()
+            const stale = FakeWebSocket.instances[0]!
+            // A stalled closing handshake: close() never delivers the event,
+            // so the 10s connect timeout is what settles this socket.
+            stale.close = () => { stale.readyState = 2 }
+
+            const joining = mp.joinGame('FRESH2')
+            for (let i = 0; i < 20 && FakeWebSocket.instances.length < 2; i++) await Promise.resolve()
+            const fresh = FakeWebSocket.instances[1]!
+            fresh.open()
+            fresh.receive({ t: 'hello', roomCode: 'FRESH2', userId: 'me', hostUserId: 'me' })
+            fresh.receive({ t: 'presence', players: [{ userId: 'me', name: 'TESTER', connected: true }] })
+            fresh.receive({ t: 'snapshot', seq: 0, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+            await joining
+
+            await vi.advanceTimersByTimeAsync(10_000)
+            await restoring
+
+            // The timeout resolved the restore as superseded, not failed.
+            expect(mp.roomCode).toBe('FRESH2')
+            expect(mp.currentGame?.status).toBe('waiting')
+            expect(JSON.parse(fakeStorage.store['uno_mp_room']!).code).toBe('FRESH2')
+            expect(track).not.toHaveBeenCalledWith('mp_join_failed', expect.objectContaining({ method: 'restore' }))
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('a rejected candidate does not leave its error over the room we join', async () => {
+        vi.stubGlobal('fetch', async () => ({ ok: true, json: async () => ['FULLRM', 'GOODRM'] }))
+        const mp = useMultiplayerStore()
+        const matching = mp.quickMatch()
+
+        const full = await socketAt(1)
+        full.open()
+        full.receive({ t: 'error', code: 'room-full' })
+
+        const good = await socketAt(2)
+        good.open()
+        good.receive({ t: 'hello', roomCode: 'GOODRM', userId: 'me', hostUserId: 'opp' })
+        good.receive({ t: 'presence', players: [{ userId: 'me', name: 'TESTER', connected: true }] })
+        good.receive({ t: 'snapshot', seq: 0, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+
+        expect(await matching).toBe('GOODRM')
+        // Sitting in a healthy lobby under "Game is full" is a lie.
+        expect(mp.error).toBeNull()
+    })
+
+    it('frames from a superseded socket cannot poison the new room', async () => {
+        const mp = useMultiplayerStore()
+        const stale = await joinRoom(mp)
+
+        // A second join supersedes the first socket entirely.
+        const joining = mp.joinGame('FRESH2')
+        for (let i = 0; i < 20 && FakeWebSocket.instances.length < 2; i++) await Promise.resolve()
+        const fresh = FakeWebSocket.instances[1]!
+        fresh.open()
+        fresh.receive({ t: 'hello', roomCode: 'FRESH2', userId: 'me', hostUserId: 'me' })
+        fresh.receive({ t: 'presence', players: [{ userId: 'me', name: 'TESTER', connected: true }] })
+        fresh.receive({ t: 'snapshot', seq: 0, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+        await joining
+
+        expect(stale.readyState).toBe(3)
+
+        // The old room's high-seq finished snapshot arrives late — it must
+        // neither replace the view nor outrank the new room's low seq.
+        stale.receive({ t: 'snapshot', seq: 99, game: playingView({ status: 'finished', winnerId: 'opp' }) })
+        expect(mp.roomCode).toBe('FRESH2')
+        expect(mp.currentGame?.status).toBe('waiting')
+
+        fresh.receive({ t: 'snapshot', seq: 1, game: playingView({ status: 'lobby', you: null, currentPlayerId: null, players: [] }) })
+        expect(mp.currentGame?.status).toBe('waiting')
+    })
+})
+
+describe('lobby auto-start countdown', () => {
+    const seats = [
+        { userId: 'me', name: 'TESTER', connected: true },
+        { userId: 'opp', name: 'RIVAL', connected: true },
+    ]
+
+    it('mirrors the countdown carried on presence frames', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+
+        ws.receive({ t: 'presence', players: seats, autoStartInMs: 30_000 })
+        expect(mp.autoStart?.paused).toBe(false)
+        // Sent as a duration; the store anchors it to its own clock.
+        expect(mp.autoStart!.deadline).toBeGreaterThan(Date.now() + 29_000)
+
+        ws.receive({ t: 'presence', players: seats.slice(0, 1), autoStartInMs: 12_000, autoStartPaused: true })
+        expect(mp.autoStart?.paused).toBe(true)
+
+        // A frame with no countdown clears it (old worker, private room).
+        ws.receive({ t: 'presence', players: seats })
+        expect(mp.autoStart).toBeNull()
+    })
+
+    it('clears the countdown when the deal happens', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'presence', players: seats, autoStartInMs: 10_000 })
+
+        ws.receive({ t: 'event', seq: 1, ev: { t: 'STARTED' } })
+        expect(mp.autoStart).toBeNull()
+    })
+})
+
+describe('quick chat', () => {
+    it('logs a relayed phrase with the sender name resolved', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        ws.receive({ t: 'chat', userId: 'opp', phraseId: 'mercy' })
+
+        expect(mp.lastChat).toMatchObject({ userId: 'opp', name: 'RIVAL', text: 'Mercy!' })
+        expect(mp.chatLog).toHaveLength(1)
+    })
+
+    it('drops messages from muted players', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
+
+        mp.toggleChatMute('opp')
+        ws.receive({ t: 'chat', userId: 'opp', phraseId: 'hurry' })
+        expect(mp.lastChat).toBeNull()
+        expect(mp.chatLog).toHaveLength(0)
+
+        // Unmute lets them speak again.
+        mp.toggleChatMute('opp')
+        ws.receive({ t: 'chat', userId: 'opp', phraseId: 'hurry' })
+        expect(mp.lastChat?.text).toBe('Hurry up!')
+    })
+
+    it('ignores ids outside the catalog', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'chat', userId: 'opp', phraseId: 'not-a-phrase' })
+        expect(mp.lastChat).toBeNull()
+    })
+
+    it('sends the phrase id over the socket', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        mp.sendChat('gg')
+        expect(ws.lastSent()).toEqual({ t: 'chat', phraseId: 'gg' })
+    })
+
+    it('leaving clears the log and mutes', async () => {
+        const mp = useMultiplayerStore()
+        const ws = await joinRoom(mp)
+        ws.receive({ t: 'chat', userId: 'me', phraseId: 'hi' })
+        mp.toggleChatMute('opp')
+        await mp.leaveGame()
+        expect(mp.chatLog).toHaveLength(0)
+        expect(mp.lastChat).toBeNull()
+        expect(mp.mutedChatIds.size).toBe(0)
+    })
+})
+
 describe('leaving', () => {
     it('clears state and the stored room', async () => {
         const mp = useMultiplayerStore()
         const ws = await joinRoom(mp)
         ws.receive({ t: 'snapshot', seq: 2, game: playingView() })
-        expect(localStorage.getItem('uno_mp_room')).toBe('AB12CD')
+        expect(JSON.parse(localStorage.getItem('uno_mp_room')!).code).toBe('AB12CD')
 
         await mp.leaveGame()
 

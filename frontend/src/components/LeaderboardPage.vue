@@ -48,12 +48,14 @@
             @click="openProfile(row)"
           >
             <Crown v-if="row.rank === 1" class="lb-pod-crown" :size="16" aria-hidden="true" />
-            <CardBack
-              class="lb-pod-skin"
-              :size="row.rank === 1 ? { width: 46, height: 65 } : { width: 36, height: 51 }"
-              :accent="skinColors(row.skin ?? undefined).accent"
-              :stripe="skinColors(row.skin ?? undefined).stripe"
-              aria-hidden="true"
+            <Badge
+              v-if="badgeInfoFor(row)?.badge"
+              :badge="badgeInfoFor(row)!.badge"
+              :points="badgeInfoFor(row)!.points"
+              :progress="badgeInfoFor(row)!.progress"
+              size="mark"
+              link
+              class="lb-pod-emblem"
             />
             <span class="lb-pod-badge" :class="medalClass(row.rank)">{{ row.rank }}</span>
             <span class="lb-pod-name">
@@ -78,22 +80,16 @@
             @keydown.enter="openProfile(row)"
           >
             <span class="lb-rank">{{ row.rank }}</span>
-            <CardBack
-              class="lb-skin"
-              :size="{ width: 18, height: 25 }"
-              :accent="skinColors(row.skin ?? undefined).accent"
-              :stripe="skinColors(row.skin ?? undefined).stripe"
-              aria-hidden="true"
-            />
-            <span class="lb-name">{{ row.is_me ? 'YOU' : row.username }}</span>
-            <span v-if="flagEmoji(row.country)" class="lb-flag" :title="row.country ?? ''">{{ flagEmoji(row.country) }}</span>
-            <span
-              v-if="row.lifetime_wins !== undefined"
-              class="lb-chip"
-              :style="{ color: rankFor(row.lifetime_wins).color, borderColor: rankFor(row.lifetime_wins).color }"
+            <BadgedName
+              :badge="badgeInfoFor(row)?.badge"
+              :points="badgeInfoFor(row)?.points"
+              :progress="badgeInfoFor(row)?.progress"
+              link
+              class="lb-ident"
             >
-              {{ rankFor(row.lifetime_wins).title }}
-            </span>
+              <span class="lb-name">{{ row.is_me ? 'YOU' : row.username }}</span>
+            </BadgedName>
+            <span v-if="flagEmoji(row.country)" class="lb-flag" :title="row.country ?? ''">{{ flagEmoji(row.country) }}</span>
             <span class="lb-score" :class="{ out: metric(row).out }">
               {{ metric(row).main }}<template v-if="metric(row).sub"> · {{ metric(row).sub }}</template>
             </span>
@@ -138,11 +134,11 @@ import { useLeaderboard, type DailyRow, type WeeklyRow } from '../composables/us
 import { useMotion } from '../composables/useMotion'
 import { navigate } from '../utils/routes'
 import { formatCountdown, msUntilLocalMidnight } from '../utils/countdown'
-import { skinColors } from '../utils/cosmetics'
 import { flagEmoji } from '../utils/country'
-import { rankFor } from '../utils/ranks'
-import CardBack from './game/CardBack.vue'
+import { useBadges } from '../composables/useBadges'
 import SiteFooter from './SiteFooter.vue'
+import Badge from './Badge.vue'
+import BadgedName from './BadgedName.vue'
 
 defineEmits<{ (e: 'back'): void }>()
 
@@ -161,6 +157,18 @@ const podium = computed(() => {
     return [top[1], top[0], top[2]].filter((r): r is Row => !!r)
 })
 const rest = computed(() => rows.value.slice(3))
+
+// Badge chips for every visible row — feature-detects until badges.sql +
+// the user_id-exposing board functions are installed.
+const { badges, fetchBadges } = useBadges()
+watch(rows, (rs) => {
+    const ids = rs.map(r => r.user_id).filter((x): x is string => !!x)
+    if (ids.length) void fetchBadges(ids)
+}, { immediate: true })
+
+function badgeInfoFor(row: Row) {
+    return row.user_id ? badges.value[row.user_id] : undefined
+}
 
 function switchTab(next: 'daily' | 'weekly') {
     if (tab.value === next) return
@@ -395,12 +403,11 @@ onUnmounted(() => { if (ticker) clearInterval(ticker) })
   filter: drop-shadow(0 0 4px rgba(255, 215, 0, 0.5));
 }
 
-.lb-pod-skin {
-  border-radius: 4px;
-  box-shadow: none;
-}
+.lb-pod-emblem { flex: none; }
+.lb-pod-emblem :deep(.badge-emblem) { width: 48px; height: 48px; }
+.lb-pod--1 .lb-pod-emblem :deep(.badge-emblem) { width: 60px; height: 60px; }
 
-/* Medal badge overlaps the skin's lower edge. */
+/* Medal badge overlaps the emblem's lower edge. */
 .lb-pod-badge {
   width: 20px;
   height: 20px;
@@ -497,12 +504,6 @@ onUnmounted(() => { if (ticker) clearInterval(ticker) })
   letter-spacing: 0.04em;
 }
 
-.lb-skin {
-  flex-shrink: 0;
-  border-radius: 3px;
-  box-shadow: none;
-}
-
 .lb-name {
   flex: 1;
   min-width: 0;
@@ -523,16 +524,9 @@ onUnmounted(() => { if (ticker) clearInterval(ticker) })
   line-height: 1;
 }
 
-.lb-chip {
-  font-family: var(--font-mono);
-  font-size: 0.6rem;
-  letter-spacing: 0.12em;
-  border: 1px solid;
-  border-radius: 999px;
-  padding: 1px 8px;
-  white-space: nowrap;
-  opacity: 0.85;
-  flex-shrink: 0;
+.lb-ident {
+  flex: 1;
+  min-width: 0;
 }
 
 .lb-score {
@@ -621,7 +615,6 @@ onUnmounted(() => { if (ticker) clearInterval(ticker) })
 }
 
 @media (max-width: 480px) {
-  .lb-chip { display: none; }
   .lb-score { font-size: 0.65rem; }
   .lb-row { gap: var(--spacing-2); padding: var(--spacing-3) var(--spacing-2); }
   .lb-podium { gap: var(--spacing-2); }

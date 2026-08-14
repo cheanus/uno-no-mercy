@@ -30,6 +30,10 @@ export type ClientMsg =
     | { t: 'kick'; userId: string }
     | { t: 'start' }
     | { t: 'voice-join' }
+    | { t: 'badge-up'; tier: number }
+    // Quick chat is id-only (see shared/quickChat.ts) — no free text crosses
+    // the socket, so there is nothing to moderate.
+    | { t: 'chat'; phraseId: string }
     | { t: 'intent'; id: string; action: IntentAction }
 
 // --- Game events: animation-grade facts, personalized per viewer ---
@@ -43,6 +47,7 @@ export type GameEvent =
     | { t: 'YOU_DREW'; cards: Card[] }
     | { t: 'PLAYER_DREW'; playerId: string; count: number }
     | { t: 'ROULETTE_DRAW'; playerId: string; card: Card }
+    | { t: 'STACK_EATEN'; playerId: string; amount: number }
     | { t: 'RESHUFFLED' }
     | { t: 'ELIMINATED'; playerId: string }
     | { t: 'UNO_PENALTY'; playerId: string }
@@ -94,9 +99,14 @@ export interface PersonalView {
 
 export type ServerMsg =
     | { t: 'hello'; roomCode: string; userId: string; hostUserId: string | null }
-    | { t: 'presence'; players: PresencePlayer[] }
+    // autoStartInMs: countdown remaining for a public lobby, sent as a
+    // duration so client clock skew cannot bend it; absent = no countdown.
+    // autoStartPaused: the room dipped below the minimum and the clock froze.
+    | { t: 'presence'; players: PresencePlayer[]; autoStartInMs?: number; autoStartPaused?: boolean }
     | { t: 'pong'; now: number }
     | { t: 'snapshot'; seq: number; game: PersonalView }
     | { t: 'event'; seq: number; ev: GameEvent; intentId?: string }
     | { t: 'voice-token'; token: string; meetingId: string }
+    | { t: 'badge-up'; userId: string; tier: number }
+    | { t: 'chat'; userId: string; phraseId: string }
     | { t: 'error'; code: 'unauthorized' | 'bad-message' | 'room-not-found' | 'room-full' | 'not-host' | 'not-started' | 'already-started' | 'need-players' | 'not-in-lobby' | 'invalid-intent' | 'voice-unavailable'; intentId?: string }

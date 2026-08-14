@@ -592,3 +592,31 @@ describe('HANDS_SWAPPED wire event', () => {
         expect(game.engine.players[1]!.hand.map(c => c.id).sort()).toEqual(['h-a', 'h-b'])
     })
 })
+describe('STACK_EATEN signal (upstream)', () => {
+    it('fires with the victim and the stack size when a penalty stack is drawn', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red')
+        // Current player faces a pending +8 and chooses to draw it.
+        game.engine.drawStack = 8
+        const victim = game.engine.players[game.engine.currentPlayerIndex]!.id
+
+        const res = applyIntent(game, victim, { kind: 'DRAW' })
+
+        expect(res.ok).toBe(true)
+        const eaten = res.events.find((e) => e.t === 'STACK_EATEN')
+        expect(eaten).toEqual({ t: 'STACK_EATEN', playerId: victim, amount: 8 })
+        // The stack is consumed.
+        expect(game.engine.drawStack).toBe(0)
+    })
+
+    it('does not fire on an ordinary draw (no stack)', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        rig(game, [card('r5', 'red', 'number', 5)], card('top5', 'red', 'number', 5), 'red',
+            [card('d-b3', 'blue', 'number', 3)])
+        const player = game.engine.players[game.engine.currentPlayerIndex]!.id
+        const res = applyIntent(game, player, { kind: 'DRAW' })
+
+        expect(res.ok).toBe(true)
+        expect(res.events.some((e) => e.t === 'STACK_EATEN')).toBe(false)
+    })
+})

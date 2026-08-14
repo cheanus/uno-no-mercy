@@ -11,6 +11,7 @@
         :ref="(el) => { if (el) opponentRefs[player.id] = (el as any).$el }"
         :uid="player.id"
         :name="player.name"
+        :badge="seatBadge(player.id)"
         :card-count="player.hand.length"
         :is-active="player.id === store.currentPlayer?.id"
         :is-selectable="store.turnState === 'CHOOSING_PLAYER_TO_SWAP' && isMyTurn"
@@ -132,7 +133,16 @@
 
     <!-- Animated Card Layer (for flying cards) -->
     <div class="animation-layer" ref="animationLayer"></div>
-    
+
+    <!-- WebGL FX layer: particles, shockwaves, ambient heat (?fx=1 shows debug) -->
+    <FxLayer />
+
+    <!-- Stack cam: cinematic when the draw stack goes big -->
+    <StackCam />
+
+    <!-- Badge-up: celebratory banner when a player crosses into a new badge -->
+    <BadgeUpBanner />
+
     <!-- Modals / Overlays -->
     <ColorPickerModal
       v-if="store.turnState === 'CHOOSING_ROULETTE_COLOR' && isMyTurn"
@@ -185,10 +195,11 @@
       :opponent-name="opponentDisplayName"
       :stats="gameStats"
       :is-anonymous="authStore.isAnonymous"
-      :kill="shareableKill"
       :elimination-reason="isWinner ? null : 'mercy'"
+      :daily="dailyNudge"
       mode="sp"
       @rematch="restart"
+      @play-daily="emit('play-daily')"
       @back-to-lobby="store.returnToLobby()"
       @upgrade-account="handleUpgrade"
     />
@@ -215,11 +226,15 @@ import { useGameStore } from '../../stores/gameStore'
 import { useAuthStore } from '../../stores/authStore'
 import { canPlayCard, canChainCards } from '../../utils/gameRules'
 import { countByColor } from '../../utils/gameHelpers'
+import { botBadge } from '../../utils/badges'
+import { BOT_LADDER } from '@engine/bot'
 import type { Card as CardType, CardColor } from '../../types/card'
 import { soundEffects } from '../../composables/useSoundEffects'
 import { useCardAnimations } from '../../composables/useCardAnimations'
 import { preloadCardImages } from '../../utils/preloadCardImages'
-import { animateOpponentThrow, burstImpactParticles, skipEveryoneShockwave, showTurnBanner, pulseSeat } from '../../composables/useGameFeel'
+import { animateOpponentThrow, skipEveryoneShockwave, showTurnBanner, pulseSeat } from '../../composables/useGameFeel'
+import { useGameFx, type FxColor } from '../../composables/fx/useGameFx'
+import { useHeatWiring, useWildFloodWiring, useStackCamWiring, slamMagnitude, STACK_CAM_THRESHOLD } from '../../composables/fx/useFxWiring'
 import OpponentChip from './OpponentChip.vue'
 import HandFan from './HandFan.vue'
 import CardPile from './CardPile.vue'
@@ -234,22 +249,19 @@ import StatusPanel from './StatusPanel.vue'
 import PlayerConsoleBar from './PlayerConsoleBar.vue'
 import GameOverModal from './GameOverModal.vue'
 import ConfirmDialog from '../ConfirmDialog.vue'
-import { isBragworthy } from '../../utils/killCard'
+import FxLayer from './FxLayer.vue'
+import StackCam from './StackCam.vue'
+import BadgeUpBanner from './BadgeUpBanner.vue'
+import { useBadgeUp } from '../../composables/useBadgeUp'
+import { getDailyRecord } from '../../utils/dailyChallenge'
 
-const emit = defineEmits<{ (e: 'claim-account'): void }>()
+const emit = defineEmits<{ (e: 'claim-account'): void; (e: 'play-daily'): void }>()
 
 const store = useGameStore()
+const fx = useGameFx()
 // Wire stack-chain escalation — vignette + shake when drawStack grows
 useStackEscalation(toRef(store, 'drawStack'))
 
-// Only offer the kill link when the human dealt the game's biggest stack.
-// Eating one is not a brag, and a bot-on-bot stack is nobody's story.
-const shareableKill = computed(() => {
-  const k = store.biggestKill
-  if (!k || !isBragworthy(k.amount)) return null
-  const human = store.players.find(p => !p.isBot)
-  return human && k.dealer === human.name ? k : null
-})
 const authStore = useAuthStore()
 const { animateFlyingCard, animateDrawCardsStaggered, killAllFlyingCards } = useCardAnimations()
 
@@ -407,7 +419,22 @@ provide('animationLayer', animationLayer)
 
 const myPlayer = computed(() => store.players.find(p => p.id === myPlayerId))
 const myColorCounts = computed(() => countByColor(myPlayer.value?.hand ?? []))
+// Ambient table heat rises with the stack and the local hand's mercy proximity
+useHeatWiring(() => store.drawStack, () => myPlayer.value?.hand.length ?? 0)
+// Colour flood when a wild's colour is chosen
+useWildFloodWiring(() => store.currentColor, () => store.topCard?.color)
+// Stack cam: light up while the draw stack is at cinematic size
+useStackCamWiring(() => store.drawStack, () => store.currentColor)
 const opponents = computed(() => store.players.filter(p => p.id !== myPlayerId))
+
+// Bots wear a cosmetic badge tied to their ladder rung, so a solo seat still
+// reads as "ranked". The human's real badge shows on their own HUD.
+function seatBadge(playerId: string) {
+  const prof = store.botProfiles[playerId]
+  if (!prof) return undefined
+  const rung = BOT_LADDER.findIndex(b => b.id === prof.id) + 1
+  return rung > 0 ? botBadge(rung) : undefined
+}
 
 // An opponent caught without calling UNO — the human can penalize them.
 const caughtTarget = computed(() => {
@@ -462,6 +489,7 @@ const prevHandLengths = ref<Record<string, number>>({})
 onMounted(async () => {
   preloadCardImages()
   music.start()
+  void badgeUp.snapshotBaseline()
   if (store.isDealing) {
     // The intro is eye candy — a failure in it must not abort the deal.
     await playDealerIntro().catch(() => {})
@@ -498,8 +526,27 @@ onUnmounted(() => {
 // Duck the music when the game ends so the modal entrance + win/loss
 // sting can cut through; restore on rematch.
 const retention = useRetentionStore()
+
+// Today's-deal nudge on game over. Gated on gameState so getDailyRecord()
+// (plain localStorage, not reactive) is re-read fresh each time the modal
+// appears. Hidden after the daily itself and once today's deal is played on
+// this device — the rare played-elsewhere case is caught by the server's
+// unique index, not here.
+const dailyNudge = computed(() => {
+  if (store.gameState !== 'GAME_OVER') return null
+  if (store.dailyDate || getDailyRecord()) return null
+  return { streak: retention.effectiveStreak }
+})
+
+const badgeUp = useBadgeUp()
+// KO beat: white flash + board desaturation each time a player is knocked out.
+watch(() => store.players.filter(p => p.isEliminated).length, (now, prev) => {
+  if (now > prev) fx.emit('ko', {})
+})
+
 watch(() => store.gameState, (now, prev) => {
   if (now === 'GAME_OVER') {
+    if (store.winnerId === 'p-0') fx.emit('confetti', { originEl: discardAreaRef.value })
     music.duck()
     // Record once per game end — accumulate lifetime stats + advance the streak.
     const s: any = (store as any).playerStats?.['p-0']
@@ -512,6 +559,17 @@ watch(() => store.gameState, (now, prev) => {
         peakHand: s.peakCards || 0,
         mode: 'sp',
       })
+      // Badge-up: did this game push the player into a new tier? (crossed reads
+      // the retention tally we just updated, so it must run after record.)
+      const nb = badgeUp.crossed({
+        won: store.winnerId === 'p-0',
+        completedLoss: store.winnerId !== 'p-0',
+        cardsPlayedTotal: s.cardsPlayedTotal || 0,
+        drawCardsPlayed: s.drawCardsPlayed || 0,
+        biggestStackSurvived: s.biggestStackSurvived || 0,
+        unoCalls: s.unoCalls || 0,
+      })
+      if (nb) fx.emit('badgeUp', { name: myPlayer.value?.name ?? 'You', tier: nb.tier, self: true })
     }
   } else if (prev === 'GAME_OVER' && now === 'PLAYING') {
     music.unduck()
@@ -615,7 +673,8 @@ watch(() => store.lastPlay, (play) => {
           card: play.card,
           layer: animationLayer.value,
           onImpact: () => {
-            if (isPowerCard) burstImpactParticles(discardEl, play.card.color)
+            fx.emit('impact', { originEl: discardEl, color: play.card.color, power: isPowerCard })
+            if (isPowerCard) fx.emit('slam', { originEl: discardEl, color: play.card.color, magnitude: slamMagnitude(play.card) })
           }
         })
       } catch {
@@ -706,10 +765,33 @@ const messageStyle = computed(() => {
 
 const isShakeActive = ref(false)
 
+// Mercy call: a gold spark flare on the caller's seat the moment they declare.
+watch(() => ({ ...store.hasCalledUno }), (now, prev) => {
+  for (const id in now) {
+    if (now[id] && !prev?.[id]) {
+      const seatEl = id === myPlayerId ? playerHandRef.value : opponentRefs.value[id]
+      if (seatEl) fx.emit('impact', { originEl: seatEl, color: 'yellow', power: true })
+    }
+  }
+})
+
 // Watch for big stack increases to trigger shake
 watch(() => store.drawStack, (newVal, oldVal) => {
   if (newVal > oldVal && newVal >= 6) {
     triggerShake()
+  }
+  // Stack eaten: the reset to 0 lands before advanceTurn, so currentPlayer is
+  // still the victim. Spray the stack's cards from the pile into their seat.
+  if (oldVal >= 6 && newVal === 0) {
+    const discardEl = discardAreaRef.value
+    const victim = store.currentPlayer
+    const seatEl = victim?.id === myPlayerId ? playerHandRef.value : (victim ? opponentRefs.value[victim.id] : null)
+    if (discardEl && seatEl) {
+      fx.emit('stackSpray', { fromEl: discardEl, toEl: seatEl, color: (store.currentColor ?? 'wild') as FxColor, count: oldVal })
+    }
+    if (oldVal >= STACK_CAM_THRESHOLD) {
+      fx.emit('stackCamReveal', { amount: oldVal, color: (store.currentColor ?? 'wild') as FxColor, victimEl: seatEl ?? null, victimName: victim?.name ?? '' })
+    }
   }
 })
 

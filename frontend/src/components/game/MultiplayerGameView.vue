@@ -10,6 +10,9 @@
         :key="opp.user_id"
         :uid="opp.user_id"
         :name="opp.name"
+        :badge="mpBadges[opp.user_id]?.badge"
+        :badge-points="mpBadges[opp.user_id]?.points"
+        :badge-progress="mpBadges[opp.user_id]?.progress"
         :card-count="(opp.hand as Card[])?.length || 0"
         count-label="INTEL"
         :is-active="currentGame?.current_player_id === opp.user_id"
@@ -153,6 +156,18 @@
 
     <!-- Animated Card Layer (for flying cards) -->
     <div class="animation-layer" ref="animationLayer"></div>
+
+    <!-- WebGL FX layer: particles, shockwaves, ambient heat (?fx=1 shows debug) -->
+    <FxLayer />
+
+    <!-- Stack cam: cinematic when the draw stack goes big -->
+    <StackCam />
+
+    <!-- Badge-up: in-room banner when any player crosses into a new badge -->
+    <BadgeUpBanner />
+
+    <!-- Quick chat: preset phrases relayed by the room, bubbles over seats -->
+    <QuickChat />
 
     <!-- Color Picker Modal (for regular Wild cards) -->
     <ColorPickerModal
@@ -301,6 +316,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { useVoiceStore } from '../../stores/voiceStore'
 import { soundEffects } from '../../composables/useSoundEffects'
 import { useCardAnimations } from '../../composables/useCardAnimations'
+import { useBadges } from '../../composables/useBadges'
 import { preloadCardImages } from '../../utils/preloadCardImages'
 import CardPile from './CardPile.vue'
 import HandFan from './HandFan.vue'
@@ -317,6 +333,11 @@ import StatusPanel from './StatusPanel.vue'
 import PlayerConsoleBar from './PlayerConsoleBar.vue'
 import GameOverModal from './GameOverModal.vue'
 import ConfirmDialog from '../ConfirmDialog.vue'
+import FxLayer from './FxLayer.vue'
+import StackCam from './StackCam.vue'
+import BadgeUpBanner from './BadgeUpBanner.vue'
+import QuickChat from '../QuickChat.vue'
+import { useBadgeUp } from '../../composables/useBadgeUp'
 import type { Card, CardColor } from '../../types/card'
 import type { GamePlayerRow } from '../../lib/supabase'
 import { canPlayCard, canChainCards } from '../../utils/gameRules'
@@ -324,7 +345,9 @@ import { countByColor } from '../../utils/gameHelpers'
 import { useStackEscalation } from '../../composables/useStackEscalation'
 import { playDealerIntro } from '../../composables/useDealerIntro'
 import { useRetentionStore } from '../../stores/retentionStore'
-import { animateOpponentThrow, burstImpactParticles, skipEveryoneShockwave, showTurnBanner, pulseSeat } from '../../composables/useGameFeel'
+import { animateOpponentThrow, skipEveryoneShockwave, showTurnBanner, pulseSeat } from '../../composables/useGameFeel'
+import { useGameFx, type FxColor } from '../../composables/fx/useGameFx'
+import { useHeatWiring, useWildFloodWiring, useStackCamWiring, slamMagnitude, STACK_CAM_THRESHOLD } from '../../composables/fx/useFxWiring'
 
 const emit = defineEmits<{ (e: 'claim-account'): void }>()
 
@@ -441,6 +464,14 @@ const visibleHand = computed(() => {
 // Computed from store
 const myPlayer = computed(() => mpStore.myPlayer)
 const allOpponents = computed(() => mpStore.opponents)
+
+// Badges for every seat — fetched once via player_points as ids become known.
+const { badges: mpBadges, fetchBadges } = useBadges()
+watch(
+  () => [myPlayer.value?.user_id, ...allOpponents.value.map(o => o.user_id)].filter(Boolean) as string[],
+  (ids) => { if (ids.length) void fetchBadges(ids) },
+  { immediate: true },
+)
 const myHand = computed(() => (myPlayer.value?.hand as Card[]) || [])
 const myColorCounts = computed(() => countByColor(myHand.value))
 const isMyTurn = computed(() => mpStore.isMyTurn)
@@ -456,10 +487,53 @@ const currentGame = computed(() => mpStore.currentGame)
 const direction = computed(() => currentGame.value?.direction ?? -1)
 const drawStack = computed(() => currentGame.value?.draw_stack || 0)
 useStackEscalation(drawStack)
+const fx = useGameFx()
+const badgeUp = useBadgeUp()
+
+// Another seat's badge-up arrived over the wire — show it to this client too.
+watch(() => mpStore.lastBadgeUp, (b) => {
+  if (b) fx.emit('badgeUp', { name: b.name, tier: b.tier, self: false })
+})
+// Ambient table heat rises with the stack and the local hand's mercy proximity
+useHeatWiring(() => drawStack.value, () => myHand.value.length)
 const currentColor = computed(() => (currentGame.value?.current_color || 'red') as CardColor)
 const turnState = computed(() => currentGame.value?.turn_state || 'WAITING_FOR_ACTION')
 const discardPile = computed(() => (currentGame.value?.discard_pile as Card[]) || [])
 const topCard = computed(() => discardPile.value[discardPile.value.length - 1])
+// Colour flood when a wild's colour is chosen
+useWildFloodWiring(() => currentColor.value, () => topCard.value?.color)
+// Stack cam: light up while the draw stack is at cinematic size
+useStackCamWiring(() => drawStack.value, () => currentColor.value)
+
+// Server-tagged FX signals: the DO tells us who ate a +N stack and who called
+// Mercy (the client can't derive these — the snapshot arrives after the turn has
+// already advanced). Spray the stack into the victim's seat; flare the caller's.
+watch(() => mpStore.lastStackEaten, (e) => {
+  if (!e) return
+  const discardEl = discardAreaRef.value
+  const seatEl = e.playerId === authStore.user?.id ? playerHandRef.value : opponentChipEl(e.playerId)
+  if (discardEl && seatEl) {
+    fx.emit('stackSpray', { fromEl: discardEl, toEl: seatEl, color: currentColor.value as FxColor, count: e.amount })
+  }
+  if (e.amount >= STACK_CAM_THRESHOLD) {
+    const name = e.playerId === authStore.user?.id
+      ? 'YOU'
+      : (mpStore.gamePlayers.find(p => p.user_id === e.playerId)?.name ?? '')
+    fx.emit('stackCamReveal', { amount: e.amount, color: currentColor.value as FxColor, victimEl: seatEl, victimName: name })
+  }
+})
+watch(() => mpStore.lastMercyCall, (e) => {
+  if (!e) return
+  const seatEl = e.playerId === authStore.user?.id ? playerHandRef.value : opponentChipEl(e.playerId)
+  if (seatEl) fx.emit('impact', { originEl: seatEl, color: 'yellow', power: true })
+})
+// KO beat on each elimination; confetti when I win.
+watch(() => mpStore.eliminationOrder.length, (now, prev) => {
+  if (now > prev) fx.emit('ko', {})
+})
+watch(() => currentGame.value?.winner_id, (id, prev) => {
+  if (id && !prev && isMpWinner.value) fx.emit('confetti', { originEl: discardAreaRef.value })
+})
 
 const currentPlayerName = computed(() => {
   if (!currentGame.value?.current_player_id) return 'Unknown'
@@ -553,6 +627,7 @@ const statusMessage = computed(() => {
     const target = (currentGame.value?.roulette_target_color || currentColor.value).toUpperCase()
     return isMyTurn.value ? `DANGER: SEEKING ${target}` : `${currentPlayerName.value} SEEKING ${target}...`
   }
+
   return ''
 })
 
@@ -596,7 +671,8 @@ watch(() => mpStore.lastRemotePlay, (play) => {
       layer: animationLayer.value,
       onImpact: () => {
         // Land sound is fired centrally by the topCard watcher (once per play).
-        if (isPowerCard) burstImpactParticles(discardEl, play.card.color)
+        fx.emit('impact', { originEl: discardEl, color: play.card.color, power: isPowerCard })
+        if (isPowerCard) fx.emit('slam', { originEl: discardEl, color: play.card.color, magnitude: slamMagnitude(play.card) })
       }
     })
   }
@@ -879,6 +955,19 @@ watch(gameStatus, (now, prev) => {
         peakHand: s.peakCards || 0,
         mode: 'mp',
       })
+      // Badge-up: if this game crossed a tier, celebrate here and tell the room.
+      const nb = badgeUp.crossed({
+        won: isMpWinner.value,
+        completedLoss: !isMpWinner.value,
+        cardsPlayedTotal: s.cardsPlayedTotal || 0,
+        drawCardsPlayed: s.drawCardsPlayed || 0,
+        biggestStackSurvived: s.biggestStackSurvived || 0,
+        unoCalls: s.unoCalls || 0,
+      })
+      if (nb) {
+        fx.emit('badgeUp', { name: myPlayer.value?.name ?? 'You', tier: nb.tier, self: true })
+        mpStore.sendBadgeUp(nb.tier)
+      }
     }
   }
 })
@@ -902,6 +991,7 @@ watch(gameStatus, (status) => {
 // Initialize component and run initial deal animation if needed
 onMounted(async () => {
   preloadCardImages()
+  void badgeUp.snapshotBaseline()
   // If we landed straight into a playing game (refresh / deep link), kick off music.
   if (gameStatus.value === 'playing') music.start()
 

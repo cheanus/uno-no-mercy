@@ -6,6 +6,7 @@ import { applyIntent, applyUnoCatch, autoResolveAbsentTurn, forceEliminate, pers
 import { dirCodes, liveTables, normalizeDir, type DirEntry } from './directory'
 import { addParticipant, createMeeting, deactivateMeeting, voiceConfigured, type VoiceEnv } from './voice'
 import { gcWindowMs } from './roomGc'
+import { ROOM_CODE_ALPHABET, isRoomCode, normalizeRoomCode } from '../../shared/roomCode'
 import { canSeat, MAX_PLAYERS } from './seats'
 import {
     armWindow,
@@ -18,6 +19,9 @@ import {
     UNO_RECEIVER_GRACE_MS,
     type CatchWindows,
 } from './catchWindows'
+import { autoStartTick, AUTO_START_MIN_PLAYERS, type AutoStartState } from './autoStart'
+import { chatAllowed } from './chatLimit'
+import { quickChatPhrase } from '../../shared/quickChat'
 
 interface Env extends AuthEnv, VoiceEnv {
     ROOM: DurableObjectNamespace
@@ -45,9 +49,6 @@ const CANDIDATES = 3
 // the room resolves the turn for them (the server-side watchdog).
 const TURN_GRACE_MS = 20 * 1000
 
-// Unambiguous alphabet (no 0/O, 1/I/L) for share codes.
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
-
 // Intents that mean the actor starts/exercises their turn. Official rule: the
 // next player starting their turn closes everyone else's UNO catch windows.
 const TURN_ACTIONS: Record<string, true> = {
@@ -63,7 +64,7 @@ function generateRoomCode(): string {
     const bytes = new Uint8Array(6)
     crypto.getRandomValues(bytes)
     let code = ''
-    for (const b of bytes) code += CODE_ALPHABET[b % CODE_ALPHABET.length]
+    for (const b of bytes) code += ROOM_CODE_ALPHABET[b % ROOM_CODE_ALPHABET.length]
     return code
 }
 
@@ -194,15 +195,22 @@ export default {
         }
 
         // Join a room over WebSocket: /room/CODE/ws
-        const roomWs = url.pathname.match(/^\/room\/([A-Za-z2-9]+)\/ws$/)
+        // Deliberately loose: match any code shape here and judge it below. The
+        // pattern used to be [A-Za-z2-9]+, so a code containing 0 or 1 missed the
+        // route entirely and fell through to the router's bare 404 — which is the
+        // very thing the comment below warns about. That accounted for one in
+        // eight hand-typed joins, reported only as an anonymous ws_closed_1006.
+        const roomWs = url.pathname.match(/^\/room\/([^/]{1,32})\/ws$/)
         if (roomWs) {
             if (req.headers.get('Upgrade') !== 'websocket') {
                 return new Response('expected websocket', { status: 426 })
             }
-            const stub = await locateRoom(env, roomWs[1]!.toUpperCase())
             // A 404 on the upgrade reaches the client as an anonymous 1006 —
             // indistinguishable from a network drop. Accept the socket and
             // deliver the verdict in-protocol so dead links are diagnosable.
+            const code = normalizeRoomCode(roomWs[1]!)
+            if (!isRoomCode(code)) return roomGoneSocket()
+            const stub = await locateRoom(env, code)
             if (!stub) return roomGoneSocket()
             return stub.fetch('https://do/room-ws', req)
         }
@@ -245,7 +253,7 @@ interface RosterEntry {
     isAnonymous?: boolean
 }
 
-// One DO alarm serves three clocks; the earliest due time is armed.
+// One DO alarm serves four clocks; the earliest due time is armed.
 interface RoomTimers {
     gcAt: number
     graceAt?: number
@@ -253,6 +261,12 @@ interface RoomTimers {
     /** Per-player UNO catch windows (independent, so a missed call by A and a
      *  receiver obligation on B coexist). */
     catchWindows?: CatchWindows
+    // Auto-start for public lobbies (see autoStart.ts for the transitions).
+    startAt?: number
+    startLeftMs?: number
+    // User ids counted into the clock. Rooms that armed a clock under the
+    // build that stored a count hold a number here - readers must tolerate it.
+    startSeen?: string[] | number
 }
 
 type SocketTag = { echo: true } | { userId: string } | null
@@ -266,6 +280,9 @@ export class GameRoomDO {
     // Cached room visibility so the GC clock picks its window without a storage
     // read per activity; hydrated at activate and lazily on a fresh wake.
     private roomIsPublic: boolean | undefined
+    // Per-user quick-chat timestamps. In-memory: hibernation clears it, which
+    // is acceptable for a best-effort spam guard.
+    private chatTimes = new Map<string, number[]>()
 
     constructor(private ctx: DurableObjectState, private env: Env) {}
 
@@ -296,7 +313,7 @@ export class GameRoomDO {
     private async putTimers(t: RoomTimers): Promise<void> {
         t.catchWindows ??= {}
         await this.ctx.storage.put('timers', t)
-        const due = [t.gcAt, t.graceAt, ...Object.values(t.catchWindows).map(x => x.expiresAt)]
+        const due = [t.gcAt, t.graceAt, t.startAt, ...Object.values(t.catchWindows).map(x => x.expiresAt)]
             .filter((x): x is number => !!x)
         if (due.length) await this.ctx.storage.setAlarm(Math.min(...due))
     }
@@ -414,6 +431,12 @@ export class GameRoomDO {
                 // 村规：匿名玩家可以玩，但成绩不持久化。
                 new Set(roster.filter(e => e.isAnonymous).map(e => e.userId)),
             )
+            // The room just left the joinable pool. Tell the directory now —
+            // waiting for the next presence change would leave a window where
+            // a finished room (inProgress: false) re-enters quick match.
+            if (roomRec.isPublic) {
+                await this.refreshDirectory(await this.ctx.storage.get<Record<string, RosterEntry>>('roster') ?? {})
+            }
         }
         await this.saveGame()
         await this.armTurnGrace()
@@ -632,6 +655,40 @@ export class GameRoomDO {
                 return
             }
 
+            case 'badge-up': {
+                // A cosmetic "so-and-so reached a new badge" — relay to everyone
+                // else at the table. No game state, no persistence.
+                const tier = Number(msg.tier)
+                if (!Number.isFinite(tier) || tier < 1 || tier > 10) return
+                for (const s of this.roomSockets()) {
+                    if (s.userId !== tag.userId) this.send(s.ws, { t: 'badge-up', userId: tag.userId, tier })
+                }
+                return
+            }
+
+            case 'chat': {
+                // Id-only quick chat: relay nothing outside the shared
+                // catalog, and echo to everyone including the sender so one
+                // frame drives every client's bubbles.
+                const phrase = quickChatPhrase(String(msg.phraseId))
+                if (!phrase) {
+                    this.send(ws, { t: 'error', code: 'bad-message' })
+                    return
+                }
+                const times = this.chatTimes.get(tag.userId) ?? []
+                // Over the limit: drop silently — an error per spam tap is
+                // itself spam.
+                if (!chatAllowed(times, Date.now())) return
+                this.chatTimes.set(tag.userId, times)
+                for (const s of this.roomSockets()) {
+                    // Relay the canonical id, never the raw payload — a value
+                    // that merely stringifies to a valid id must not ride to
+                    // every socket in the room.
+                    this.send(s.ws, { t: 'chat', userId: tag.userId, phraseId: phrase.id })
+                }
+                return
+            }
+
             case 'kick': {
                 const roomRec = await this.ctx.storage.get<RoomRecord>('room')
                 if (roomRec?.hostUserId !== tag.userId || msg.userId === tag.userId) {
@@ -674,6 +731,17 @@ export class GameRoomDO {
                 }
                 const { game, events } = startGame(seated)
                 this.game = game
+                {
+                    // A manual start beats the countdown to the punch —
+                    // disarm it so the alarm doesn't fire into a running game.
+                    const t = await this.getTimers()
+                    if (t.startAt !== undefined || t.startLeftMs !== undefined) {
+                        delete t.startAt
+                        delete t.startLeftMs
+                        delete t.startSeen
+                        await this.putTimers(t)
+                    }
+                }
                 if (roomRec.isPublic) {
                     // A started room stays in the directory but flips to
                     // inProgress: the landing strip wants to show a live game,
@@ -769,6 +837,9 @@ export class GameRoomDO {
         const graceSeat = t.graceSeat
         if (graceDue) { delete t.graceAt; delete t.graceSeat }
 
+        const startDue = !!t.startAt && t.startAt <= now
+        if (startDue) { delete t.startAt; delete t.startLeftMs; delete t.startSeen }
+
         const gcDue = !!t.gcAt && t.gcAt <= now
         if (gcDue) t.gcAt = now + gcWindowMs(await this.isRoomPublic())
         await this.putTimers(t)
@@ -795,6 +866,23 @@ export class GameRoomDO {
                     events.push(...closed.map((who): GameEvent => ({ t: 'UNO_WINDOW_CLOSED', playerId: who })))
                     await this.putTimers(t)
                 }
+                await this.broadcastGame(events)
+            }
+        }
+
+        if (startDue) {
+            // The lobby countdown hit zero — deal, exactly as a host start
+            // would, if the room still qualifies. If it no longer does, the
+            // next presence change re-arms a fresh clock.
+            await this.loadGame()
+            const roomRec = await this.ctx.storage.get<RoomRecord>('room')
+            const connected = new Set(this.roomSockets().map(x => x.userId))
+            const seated = (await this.rosterList()).filter(r => connected.has(r.userId))
+            if (roomRec?.isPublic && this.roomStatus() === 'lobby' && seated.length >= AUTO_START_MIN_PLAYERS) {
+                // 村规：stacking mode 由本 fork 钉死（startGame 单一签名）。
+                const { game, events } = startGame(seated)
+                this.game = game
+                await this.refreshDirectory(await this.ctx.storage.get<Record<string, RosterEntry>>('roster') ?? {})
                 await this.broadcastGame(events)
             }
         }
@@ -836,11 +924,48 @@ export class GameRoomDO {
         const players: PresencePlayer[] = Object.entries(roster)
             .sort((a, b) => a[1].joinedAt - b[1].joinedAt)
             .map(([userId, entry]) => ({ userId, name: entry.name, connected: connectedIds.has(userId), skin: entry.skin }))
-        const frame: ServerMsg = { t: 'presence', players }
+        // Presence changes are exactly when the auto-start clock moves, so the
+        // frame carries it and the clients never need to poll.
+        const auto = await this.tickAutoStart([...connectedIds], Object.keys(roster).length)
+        const frame: ServerMsg = { t: 'presence', players, ...auto }
         for (const { ws } of sockets) {
             this.send(ws, frame)
         }
-        await this.refreshDirectory(roster)
+        // Pass the connected count: this path runs from close handlers where
+        // the closing socket is excluded, and roomSockets() would recount it.
+        await this.refreshDirectory(roster, connectedIds.size)
+    }
+
+    /** Advance the auto-start clock; returns the presence-frame fields. */
+    private async tickAutoStart(connectedIds: string[], seated: number): Promise<{ autoStartInMs?: number; autoStartPaused?: boolean }> {
+        if (!(await this.isRoomPublic())) return {}
+        await this.loadGame()
+        const t = await this.getTimers()
+        const prev: AutoStartState = {
+            at: t.startAt,
+            leftMs: t.startLeftMs,
+            // A clock armed by the count-storing build holds a number - drop
+            // it and let identity tracking rebuild from this tick.
+            seen: Array.isArray(t.startSeen) ? t.startSeen : undefined,
+        }
+        const now = Date.now()
+        const next = autoStartTick(prev, {
+            isPublic: true,
+            phase: this.roomStatus(),
+            connectedIds,
+            seatsFree: Math.max(0, MAX_PLAYERS - seated),
+            now,
+        })
+        const seenChanged = (next.seen ?? []).join(',') !== (prev.seen ?? []).join(',')
+        if (next.at !== prev.at || next.leftMs !== prev.leftMs || seenChanged || typeof t.startSeen === 'number') {
+            if (next.at === undefined) delete t.startAt; else t.startAt = next.at
+            if (next.leftMs === undefined) delete t.startLeftMs; else t.startLeftMs = next.leftMs
+            if (next.seen === undefined) delete t.startSeen; else t.startSeen = next.seen
+            await this.putTimers(t)
+        }
+        if (next.at !== undefined) return { autoStartInMs: Math.max(0, next.at - now) }
+        if (next.leftMs !== undefined) return { autoStartInMs: next.leftMs, autoStartPaused: true }
+        return {}
     }
 
     /**
@@ -851,11 +976,17 @@ export class GameRoomDO {
      * Never allowed to fail loudly: the directory is a shop window, and a
      * window that will not update must not take the game down with it.
      */
-    private async refreshDirectory(roster: Record<string, RosterEntry>): Promise<void> {
+    private async refreshDirectory(roster: Record<string, RosterEntry>, connected?: number): Promise<void> {
         try {
             if (!(await this.isRoomPublic())) return
             const room = await this.ctx.storage.get<RoomRecord>('room')
             if (!room) return
+            connected ??= this.roomSockets().length
+            // A hibernated DO wakes with `game` unloaded and roomStatus()
+            // reads it directly — without this, the presence broadcast a
+            // backgrounded phone triggers would report a playing or finished
+            // room as a fresh lobby and hand it back to quick match.
+            await this.loadGame()
             const players = Object.keys(roster).length
             const skins = Object.values(roster).map(e => e.skin).filter(Boolean) as string[]
             await directoryStub(this.env).fetch('https://do/dir-register', {
@@ -864,8 +995,11 @@ export class GameRoomDO {
                     code: room.code,
                     snapshot: {
                         players,
+                        connected,
                         seatsFree: Math.max(0, MAX_PLAYERS - players),
+                        // Kept alongside status so a rollback still reads sane entries.
                         inProgress: this.roomStatus() === 'playing',
+                        status: this.roomStatus(),
                         mode: room.stackingMode,
                         skins,
                     },

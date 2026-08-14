@@ -2,12 +2,14 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { Card, CardColor } from '../types/card'
 import { getDrawValue } from '../utils/gameRules'
+import { DEFAULT_STACKING_MODE, type StackingMode } from '@engine'
 import { supabase, type GameRow, type GamePlayerRow } from '../lib/supabase'
 import { track } from '../utils/analytics'
 import { getEquippedId } from '../utils/cosmetics'
 import { useAuthStore } from './authStore'
 import { useVoiceStore } from './voiceStore'
 import type { ClientMsg, IntentAction, PersonalView, PresencePlayer, ServerMsg } from '@protocol'
+import { quickChatPhrase } from '@quickChat'
 
 // The authoritative game server (Cloudflare Worker + one Durable Object per
 // room). The client is a thin mirror: it sends intents and renders the
@@ -33,6 +35,57 @@ function clearAllUnoGrace() {
     for (const id of [...unoGraceTimers.keys()]) clearUnoGrace(id)
 }
 
+/**
+ * How long a stored room code is worth trying to rejoin.
+ *
+ * The code used to be stored bare, with no expiry, so a tab closed mid-game left
+ * it behind forever and every later visit tried to rejoin a room that had been
+ * garbage-collected days earlier. Those attempts were silent and self-healing,
+ * but they were 156 of 365 recorded join failures — 43% of the number was the app
+ * chasing its own ghost rather than a player failing to get in.
+ *
+ * Two hours comfortably covers a refresh, a dropped connection, or a phone
+ * locking mid-game. Past that the room is gone unless others kept it alive, and
+ * a failed restore tells us nothing.
+ */
+const STORED_ROOM_TTL_MS = 2 * 60 * 60 * 1000
+
+interface StoredRoom {
+    code: string
+    at: number
+}
+
+function storeRoom(code: string): void {
+    try {
+        localStorage.setItem(STORED_ROOM_KEY, JSON.stringify({ code, at: Date.now() } satisfies StoredRoom))
+    } catch { /* noop */ }
+}
+
+/** The stored code if it's still plausibly live, else null (clearing as it goes). */
+function storedRoom(): string | null {
+    let raw: string | null = null
+    try { raw = localStorage.getItem(STORED_ROOM_KEY) } catch { return null }
+    if (!raw) return null
+
+    let entry: StoredRoom | null = null
+    try {
+        const parsed = JSON.parse(raw) as unknown
+        if (parsed && typeof parsed === 'object' && 'code' in parsed) entry = parsed as StoredRoom
+    } catch {
+        // Written by a build that stored the bare code. Nothing to date it by, so
+        // drop it rather than chase a room of unknown age.
+    }
+    if (!entry || typeof entry.code !== 'string' || typeof entry.at !== 'number') {
+        try { localStorage.removeItem(STORED_ROOM_KEY) } catch { /* noop */ }
+        return null
+    }
+    if (Date.now() - entry.at > STORED_ROOM_TTL_MS) {
+        try { localStorage.removeItem(STORED_ROOM_KEY) } catch { /* noop */ }
+        return null
+    }
+    return entry.code
+}
+
 export const useMultiplayerStore = defineStore('multiplayer', () => {
     const authStore = useAuthStore()
 
@@ -56,6 +109,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     let connectFailReason: string | null = null
     const CONNECT_TIMEOUT_MS = 10_000
     const JOIN_RETRY_BACKOFF_MS = 2_000
+    /** The server's verdict for a room that no longer exists. */
+    const ROOM_GONE = 'Room not found'
 
     // --- Host/UI concerns ---
     const loading = ref(false)
@@ -98,8 +153,28 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
     // discard area; the MCP reads it via last_event.
     const lastMultiPlay = ref<{ by: string; cards: Card[]; n: number; kind?: 'chain' | 'discard' } | null>(null)
     let multiPlayN = 0
+    let stackEatenN = 0
+    let mercyCallN = 0
     const lastAction = ref<{ text: string; n: number } | null>(null)
     const lastRemotePlay = ref<{ userId: string; card: Card; n: number } | null>(null)
+    // One-shot FX signals from the server: who ate a +N stack, who called Mercy.
+    // The monotonic `n` makes the view's watcher fire even on identical repeats.
+    const lastStackEaten = ref<{ playerId: string; amount: number; n: number } | null>(null)
+    const lastMercyCall = ref<{ playerId: string; n: number } | null>(null)
+    // Another seat crossed into a new badge — drives the in-room banner.
+    const lastBadgeUp = ref<{ name: string; tier: number; n: number } | null>(null)
+    // Public-lobby auto-start countdown, mirrored from presence frames. The
+    // server sends a duration; anchoring it to the local clock here makes the
+    // deadline immune to client clock skew.
+    const autoStart = ref<{ deadline: number; paused: boolean } | null>(null)
+    // Quick chat: newest frame (drives bubbles) + a capped per-match log.
+    // Mutes are client-side and room-scoped — a muted sender's frames are
+    // dropped at receive, instantly and without a server round trip.
+    const lastChat = ref<{ userId: string; name: string; text: string; n: number } | null>(null)
+    const chatLog = ref<{ userId: string; name: string; text: string; n: number }[]>([])
+    const mutedChatIds = ref<Set<string>>(new Set())
+    let chatN = 0
+    let badgeUpN = 0
     let actionN = 0
     let playN = 0
     let intentN = 0
@@ -143,13 +218,23 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         }))
     }
 
+    // A joiner with no seat in a finished game (a stale invite link, or a
+    // directory race serving a room right as its game ended) must not stare
+    // at someone else's game-over. Treat the room as its waiting room — the
+    // next deal seats everyone connected, this joiner included.
+    const ghostInFinishedGame = computed(() => {
+        const v = view.value
+        const me = myUserId.value
+        return !!v && v.status === 'finished' && !!me && !v.players.some(p => p.userId === me)
+    })
+
     const currentGame = computed<GameRow | null>(() => {
         const v = view.value
         if (!v || !roomCodeRef.value) return null
         return {
             id: v.gameId ?? roomCode.value,
             room_code: roomCode.value,
-            status: v.status === 'lobby' ? 'waiting' : v.status,
+            status: v.status === 'lobby' || ghostInFinishedGame.value ? 'waiting' : v.status,
             host_id: v.hostUserId ?? hostUserId.value ?? '',
             current_player_id: v.currentPlayerId,
             direction: v.direction,
@@ -170,7 +255,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
     const gamePlayers = computed<GamePlayerRow[]>(() => {
         const v = view.value
-        if (v && v.status !== 'lobby') {
+        if (v && v.status !== 'lobby' && !ghostInFinishedGame.value) {
             return v.players.map(p => ({
                 id: p.userId,
                 game_id: roomCodeRef.value ?? '',
@@ -290,7 +375,28 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
             case 'presence':
                 presence.value = msg.players
+                autoStart.value = typeof msg.autoStartInMs === 'number'
+                    ? { deadline: Date.now() + msg.autoStartInMs, paused: !!msg.autoStartPaused }
+                    : null
                 break
+
+            case 'badge-up': {
+                const name = view.value?.players.find(p => p.userId === msg.userId)?.name
+                    ?? presence.value.find(p => p.userId === msg.userId)?.name
+                    ?? 'A player'
+                lastBadgeUp.value = { name, tier: msg.tier, n: ++badgeUpN }
+                break
+            }
+
+            case 'chat': {
+                if (mutedChatIds.value.has(msg.userId)) break
+                const phrase = quickChatPhrase(msg.phraseId)
+                if (!phrase) break
+                const entry = { userId: msg.userId, name: playerName(msg.userId), text: phrase.text, n: ++chatN }
+                chatLog.value = [...chatLog.value.slice(-49), entry]
+                lastChat.value = entry
+                break
+            }
 
             case 'snapshot':
                 if (msg.seq < lastSeq) break
@@ -318,6 +424,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 lastEvent.value = { t: ev.t, n: ++eventN }
                 switch (ev.t) {
                     case 'STARTED':
+                        autoStart.value = null
                         // Fresh deal (first game or a rematch) — stats are per game.
                         mpStats.value = {
                             peakCards: 0, drawCardsPlayed: 0, wildCardsPlayed: 0, cardsPlayedTotal: 0,
@@ -432,6 +539,9 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                         rouletteRevealDraining = true
                         if (rouletteRevealTimer === null) pumpRouletteReveal()
                         break
+                    case 'STACK_EATEN':
+                        lastStackEaten.value = { playerId: ev.playerId, amount: ev.amount, n: ++stackEatenN }
+                        break
                     case 'ELIMINATED':
                         if (!eliminationOrder.value.includes(ev.playerId)) eliminationOrder.value.push(ev.playerId)
                         shout(`${playerName(ev.playerId)} is ELIMINATED`)
@@ -451,6 +561,7 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                             receiverUnoPrompt.value = false
                         }
                         shout(`${playerName(ev.playerId)} called MERCY`)
+                        lastMercyCall.value = { playerId: ev.playerId, n: ++mercyCallN }
                         catchableTargets.value = catchableTargets.value.filter(x => x.id !== ev.playerId)
                         clearUnoGrace(ev.playerId)
                         break
@@ -548,36 +659,51 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         return authStore.username || 'PLAYER'
     }
 
-    /** Open + authenticate a socket to a room. Resolves on hello, rejects on refusal. */
-    async function connect(code: string): Promise<boolean> {
+    /** Open + authenticate a socket to a room. Resolves true on the first
+     *  snapshot, false on refusal/transport failure, and 'superseded' when a
+     *  newer connect() replaced this attempt mid-flight (callers must treat
+     *  that as "stand down", never as a failure to clean up after). */
+    async function connect(code: string): Promise<boolean | 'superseded'> {
         const token = await accessToken()
         if (!token) { error.value = 'You must be logged in to play online'; return false }
 
         closedByUs = false
         connectFailReason = null
         realtimeStatus.value = 'CONNECTING'
-        return new Promise<boolean>((resolve) => {
+        // Supersede any previous socket. Null the ref first so its close
+        // handler sees itself replaced and neither reconnects nor touches
+        // shared state — a late restore socket racing a quick match used to
+        // overwrite the new room's state with the old room's game-over.
+        const prev = ws
+        ws = null
+        try { prev?.close() } catch { /* noop */ }
+        return new Promise<boolean | 'superseded'>((resolve) => {
             const socket = new WebSocket(wsUrl(code))
             ws = socket
             let settled = false
             const timer = setTimeout(() => {
+                // Same guard as onclose: a superseded socket whose closing
+                // handshake stalls must not resolve its old caller as failed.
+                if (ws !== socket) { settle('superseded'); return }
                 connectFailReason ??= 'timeout'
                 try { socket.close() } catch { /* noop */ }
                 settle(false)
             }, CONNECT_TIMEOUT_MS)
-            const settle = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok) } }
+            const settle = (result: boolean | 'superseded') => { if (!settled) { settled = true; clearTimeout(timer); resolve(result) } }
 
             socket.onopen = () => {
                 socket.send(JSON.stringify({ t: 'auth', token, name: myNickname(), skin: getEquippedId() } satisfies ClientMsg))
             }
             socket.onmessage = (e) => {
+                // Only the current socket may drive the store.
+                if (ws !== socket) return
                 const msg = JSON.parse(e.data) as ServerMsg
                 if (msg.t === 'hello') {
                     roomCodeRef.value = code
-                    try { localStorage.setItem(STORED_ROOM_KEY, code) } catch { /* noop */ }
+                    storeRoom(code)
                 }
                 if (msg.t === 'error' && (msg.code === 'unauthorized' || msg.code === 'room-not-found' || msg.code === 'room-full')) {
-                    error.value = msg.code === 'room-not-found' ? 'Room not found'
+                    error.value = msg.code === 'room-not-found' ? ROOM_GONE
                         : msg.code === 'room-full' ? 'Game is full (max 20 players)'
                         : 'Could not authenticate'
                     settle(false)
@@ -590,9 +716,16 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
             // No settle on error: the close event that always follows carries the code,
             // and settling early would read the failure before the code arrives.
             socket.onclose = (e) => {
+                if (ws !== socket) {
+                    // A newer connect() took over mid-flight. This attempt is
+                    // void, not failed — its caller must not run failure
+                    // cleanup against the room that superseded it, and it must
+                    // not pollute connectFailReason for the newer attempt.
+                    settle('superseded')
+                    return
+                }
                 if (!settled && !error.value) connectFailReason ??= `ws_closed_${e?.code ?? 'unknown'}`
                 settle(false)
-                if (ws !== socket) return
                 realtimeStatus.value = 'CLOSED'
                 if (e?.reason === 'kicked') {
                     // Being removed ends the whole session — voice included.
@@ -617,12 +750,40 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
             reconnectTimer = null
             if (closedByUs || !roomCodeRef.value) return
             const ok = await connect(roomCodeRef.value)
-            if (!ok && !closedByUs && roomCodeRef.value) scheduleReconnect()
+            if (ok === false && !closedByUs && roomCodeRef.value) scheduleReconnect()
         }, delay)
     }
 
     function sendMsg(msg: ClientMsg) {
         if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+    }
+
+    /** Drop the socket and forget the room, without the leave ceremony —
+     *  for backing out of a room we should never have sat down in. */
+    function quietDisconnect() {
+        closedByUs = true
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
+        const prev = ws
+        ws = null
+        try { prev?.close() } catch { /* noop */ }
+        realtimeStatus.value = 'CLOSED'
+        try { localStorage.removeItem(STORED_ROOM_KEY) } catch { /* noop */ }
+        resetState()
+    }
+
+    function sendBadgeUp(tier: number) {
+        sendMsg({ t: 'badge-up', tier })
+    }
+
+    function sendChat(phraseId: string) {
+        sendMsg({ t: 'chat', phraseId })
+    }
+
+    function toggleChatMute(userId: string) {
+        const next = new Set(mutedChatIds.value)
+        if (next.has(userId)) next.delete(userId)
+        else next.add(userId)
+        mutedChatIds.value = next
     }
 
     function sendIntent(action: IntentAction, opts: { optimistic?: (v: PersonalView) => void } = {}) {
@@ -663,6 +824,12 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         lastMultiPlay.value = null
         lastAction.value = null
         lastRemotePlay.value = null
+        lastStackEaten.value = null
+        lastMercyCall.value = null
+        autoStart.value = null
+        lastChat.value = null
+        chatLog.value = []
+        mutedChatIds.value = new Set()
         error.value = null
         mpStats.value = {
             peakCards: 0, drawCardsPlayed: 0, wildCardsPlayed: 0, cardsPlayedTotal: 0,
@@ -706,20 +873,41 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         track('mp_join_failed', { reason: error.value ?? connectFailReason ?? 'unknown', attempt, method })
     }
 
-    async function createGame() {
+    /**
+     * Connect, retrying once when the failure carried no server verdict — a
+     * dropped handshake or a cold Durable Object. A refusal the server spelled
+     * out (room gone, room full, unauthorized) is final and retrying it just
+     * doubles the wait before the same answer.
+     */
+    async function connectWithRetry(code: string, method: JoinMethod): Promise<boolean | 'superseded'> {
+        const first = await connect(code)
+        if (first !== false) return first
+        trackJoinFailed(method, 1)
+        if (error.value) return false
+        await new Promise(r => setTimeout(r, JOIN_RETRY_BACKOFF_MS))
+        const second = await connect(code)
+        if (second === false) {
+            trackJoinFailed(method, 2)
+            // Transport failures carry no server message — leave the user an
+            // actionable one instead of a silent reset.
+            if (!error.value) error.value = 'Could not reach the game server'
+        }
+        return second
+    }
+
+    async function createGame(mode: StackingMode = DEFAULT_STACKING_MODE) {
         loading.value = true
         error.value = null
         resetState()
         try {
             const code = await createRoom(false)
             if (!code) return null
-            track('mp_room_created', { visibility: 'private' })
-            if (!(await connect(code))) {
-                // Room exists server-side but we couldn't reach it — a host-side
-                // failure that was previously invisible to analytics.
-                trackJoinFailed('created', 1)
-                return null
-            }
+            track('mp_room_created', { rules: mode, visibility: 'private' })
+            // Room exists server-side but we couldn't reach it — a host-side
+            // failure that was previously invisible to analytics, and until now
+            // had no retry either. A superseded attempt is not a failure.
+            const res = await connectWithRetry(code, 'created')
+            if (res !== true) return null
             trackJoined('created')
             return currentGame.value
         } finally {
@@ -732,24 +920,8 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         error.value = null
         resetState()
         try {
-            const target = code.trim().toUpperCase()
-            let ok = await connect(target)
-            if (!ok) {
-                trackJoinFailed(via, 1)
-                // A transport failure with no server verdict (handshake drop,
-                // timeout) gets one retry; server refusals are final.
-                if (!error.value) {
-                    await new Promise(r => setTimeout(r, JOIN_RETRY_BACKOFF_MS))
-                    ok = await connect(target)
-                    if (!ok) {
-                        trackJoinFailed(via, 2)
-                        // Transport failures carry no server message — leave the
-                        // user an actionable one instead of a silent reset.
-                        if (!error.value) error.value = 'Could not reach the game server'
-                    }
-                }
-            }
-            if (!ok) return null
+            const ok = await connectWithRetry(code.trim().toUpperCase(), via)
+            if (ok !== true) return null
             trackJoined(via)
             return currentGame.value
         } finally {
@@ -766,19 +938,31 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
                 .then(res => (res.ok ? (res.json() as Promise<string[]>) : []))
                 .catch(() => [] as string[])
             for (const code of codes) {
-                if (await connect(code)) {
-                    trackJoined('quick_match')
-                    return code
+                // Each candidate is a fresh attempt — a rejected one (full,
+                // vanished) must not leave its verdict on screen over the
+                // room we do get into.
+                error.value = null
+                const res = await connect(code)
+                // Another flow (a restore, a second tap) took over — stand down.
+                if (res === 'superseded') return null
+                if (res === true) {
+                    // Directory races aside, never sit down in a room whose
+                    // game is not in its lobby — a finished room renders
+                    // someone else's game-over on arrival.
+                    if (view.value?.status === 'lobby') {
+                        trackJoined('quick_match')
+                        return code
+                    }
+                    quietDisconnect()
                 }
             }
             // Nothing open — host a public room and wait for company.
+            error.value = null
             const code = await createRoom(true)
             if (!code) return null
             track('mp_room_created', { visibility: 'public' })
-            if (!(await connect(code))) {
-                trackJoinFailed('quick_match', 1)
-                return null
-            }
+            const hosted = await connectWithRetry(code, 'quick_match')
+            if (hosted !== true) return null
             trackJoined('quick_match')
             return currentGame.value
         } finally {
@@ -788,16 +972,32 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
 
     /** Resume the room stored from a previous session (page refresh). */
     async function restoreActiveGame() {
-        let code: string | null = null
-        try { code = localStorage.getItem(STORED_ROOM_KEY) } catch { /* noop */ }
+        const code = storedRoom()
         if (!code) return
         const ok = await connect(code)
+        // The user out-clicked the restore (quick match, a code join) and a
+        // newer connect superseded it: the new room's state must survive.
+        if (ok === 'superseded') return
         if (!ok) {
             // Refresh into a room that's since closed — track before resetState
-            // wipes the reason. Previously silent.
-            trackJoinFailed('restore', 1)
+            // wipes the reason.
+            //
+            // A GC'd room is the normal end of a room's life, not a join the
+            // player asked for and lost. Counting it as one made restore the
+            // single largest bucket in mp_join_failed (214 of 449 "Room not
+            // found" events in the 30 days to 2026-08-14) and hid the real
+            // failures behind it. A transport failure here is still genuine.
+            if (error.value === ROOM_GONE) track('mp_restore_expired')
+            else trackJoinFailed('restore', 1)
             try { localStorage.removeItem(STORED_ROOM_KEY) } catch { /* noop */ }
             resetState()
+            return
+        }
+        // A restore that lands in a finished game this user never sat in is
+        // the ghost trap, not a resume — forget the room. A finished game
+        // they DID sit in keeps its game-over (and the rematch button).
+        if (ghostInFinishedGame.value) {
+            quietDisconnect()
             return
         }
         // A restored game keeps its identity so a rematch isn't miscounted
@@ -978,6 +1178,18 @@ export const useMultiplayerStore = defineStore('multiplayer', () => {
         disconnectedUserIds,
         lastAction,
         lastRemotePlay,
+        lastStackEaten,
+        lastMercyCall,
+        lastBadgeUp,
+        autoStart,
+        lastChat,
+        chatLog,
+        mutedChatIds,
+        sendChat,
+        toggleChatMute,
+        sendBadgeUp,
+        eliminationOrder,
+        ghostInFinishedGame,
         catchableUserId,
         catchableTargets,
         receiverUnoPrompt,

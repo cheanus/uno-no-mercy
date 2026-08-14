@@ -67,12 +67,18 @@
     </template>
 
     <!-- Playing local game vs bot (works without auth for guest play) -->
-    <GameView v-else-if="localGameStore.gameState !== 'LOBBY'" @claim-account="handleShowAuth('claim')" />
+    <GameView v-else-if="localGameStore.gameState !== 'LOBBY'" @claim-account="handleShowAuth('claim')" @play-daily="startDailyGame('game_over')" />
 
     <!-- Shareable leaderboard page (/leaderboard) — works signed in or out.
          An active multiplayer match always wins over the route. -->
     <LeaderboardPage
       v-else-if="currentRoute.name === 'leaderboard' && !inMpMatch"
+      @back="navigate({ name: 'home' })"
+    />
+
+    <!-- Badge system explainer (/badges) — how points and tiers work -->
+    <BadgesPage
+      v-else-if="currentRoute.name === 'badges' && !inMpMatch"
       @back="navigate({ name: 'home' })"
     />
 
@@ -84,13 +90,6 @@
       @dashboard="showDashboard = true; navigate({ name: 'home' })"
     />
 
-    <!-- Shared kill card (/k/<code>) — the screen someone lands on after
-         clicking a link whose preview promised them a specific brag. Works
-         signed out; the read goes through a definer granted to anon. -->
-    <KillCardPage
-      v-else-if="currentRoute.name === 'kill' && !inMpMatch"
-      :code="currentRoute.code"
-    />
 
     <!-- Not authenticated -->
     <template v-else-if="!authStore.isAuthenticated">
@@ -122,7 +121,7 @@
     <MultiplayerLobby
       v-else
       @playLocal="startLocalGame"
-      @playDaily="startDailyGame"
+      @playDaily="startDailyGame('lobby')"
       @showAuth="handleShowAuth('claim')"
       @showStats="showDashboard = true"
     />
@@ -154,7 +153,7 @@ import { localDateString } from './utils/seededRng'
 import { nextBot } from './utils/botLadder'
 import { adoptProfileEquip, applyEquipped } from './utils/cosmetics'
 import { currentRoute, navigate } from './utils/routes'
-import KillCardPage from './components/KillCardPage.vue'
+import { isRoomCode } from '@roomCode'
 import { syncCountryToProfile } from './utils/country'
 import LandingPage from './components/LandingPage.vue'
 import AuthView from './components/AuthView.vue'
@@ -166,6 +165,7 @@ import Button from './components/ui/Button.vue'
 const MultiplayerLobby = defineAsyncComponent(() => import('./components/MultiplayerLobby.vue'))
 const PlayerDashboard = defineAsyncComponent(() => import('./components/PlayerDashboard.vue'))
 const LeaderboardPage = defineAsyncComponent(() => import('./components/LeaderboardPage.vue'))
+const BadgesPage = defineAsyncComponent(() => import('./components/BadgesPage.vue'))
 const ProfilePage = defineAsyncComponent(() => import('./components/ProfilePage.vue'))
 const GameView = defineAsyncComponent(() => import('./components/game/GameView.vue'))
 const MultiplayerGameView = defineAsyncComponent(() => import('./components/game/MultiplayerGameView.vue'))
@@ -181,6 +181,17 @@ const localGameStore = useGameStore()
 
 const showAuthView = ref(false)
 const authMode = ref<'login' | 'signup' | 'claim'>('signup')
+
+// A signed-out → signed-in transition means an auth flow just finished, so the
+// auth view has no reason to stay up. AuthView's own back-emit can't be trusted
+// for this: login flips isAuthenticated, which unmounts the signed-out branch
+// hosting the view, and an emit from an unmounted component never reaches this
+// parent — the stale flag would mount the signed-in fallback AuthView (claim
+// mode) and greet a plain sign-in with "ACCOUNT CLAIMED". Guest claims are
+// untouched: a guest is already signed in, so claiming never transitions here.
+watch(() => authStore.isAuthenticated, (is, was) => {
+  if (is && !was) showAuthView.value = false
+})
 const showDashboard = ref(false)
 const showPasswordReset = ref(false)
 const newPassword = ref('')
@@ -203,7 +214,6 @@ const currentScreen = computed(() => {
   if (localGameStore.gameState !== 'LOBBY') return 'sp_game'
   if (currentRoute.value.name === 'leaderboard' && !inMpMatch.value) return 'leaderboard'
   if (currentRoute.value.name === 'profile' && !inMpMatch.value) return 'profile'
-  if (currentRoute.value.name === 'kill' && !inMpMatch.value) return 'kill_card'
   if (!authStore.isAuthenticated) return showAuthView.value ? 'auth' : 'landing'
   if (inMpMatch.value) return 'mp_game'
   if (showAuthView.value) return 'claim_account'
@@ -256,8 +266,8 @@ onMounted(async () => {
     // arrival and let the lobby's auto-join take over. No play_clicked here —
     // it counts real CTA clicks. Failure falls back to the landing page,
     // where the invite banner and the retry toast still apply.
-    const invite = new URLSearchParams(window.location.search).get('join')?.toUpperCase().trim() || ''
-    if (/^[A-Z0-9]{4,8}$/.test(invite)) await attemptGuestSignin()
+    const invite = new URLSearchParams(window.location.search).get('join') || ''
+    if (isRoomCode(invite)) await attemptGuestSignin()
   }
 })
 
@@ -340,9 +350,10 @@ function startLocalGame(mode?: 'official' | 'house' | 'casual') {
 }
 
 // The daily challenge: official rules, date-seeded so the whole world gets
-// the same deal today.
-function startDailyGame() {
-  track('daily_started', {})
+// the same deal today. `source` says which surface converted — the lobby card
+// or the game-over nudge — so adoption per surface is measurable.
+function startDailyGame(source: 'lobby' | 'game_over') {
+  track('daily_started', { source })
   localGameStore.initializeGame(['You', 'Terminator'], 'official', { dailySeed: localDateString() })
 }
 </script>

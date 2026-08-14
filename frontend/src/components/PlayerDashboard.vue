@@ -44,11 +44,14 @@
         <div class="identity-avatar">{{ username.charAt(0).toUpperCase() }}</div>
         <div class="identity-info">
           <div class="identity-name">{{ username }}</div>
-          <div class="identity-rank" :style="{ color: rank.color }">
-            {{ rank.title }}
+          <div class="identity-rank">
+            <button class="identity-badge-btn" @click="navigate({ name: 'badges' })" title="How badges work">
+              <Badge :badge="badge" :points="badgePoints" :progress="badgeProgress" size="chip" />
+            </button>
           </div>
-          <div v-if="nextRank" class="identity-progress">
-            {{ nextRank.winsNeeded }} wins to {{ nextRank.title }}
+          <div v-if="badgeProgress.next" class="identity-progress">
+            {{ badgeProgress.needed.toLocaleString() }} points to {{ badgeProgress.next.title }}
+            <button class="identity-how" @click="navigate({ name: 'badges' })">How badges work &rarr;</button>
           </div>
           <button
             v-if="authStore.profile?.share_code"
@@ -162,24 +165,6 @@
         </div>
       </section>
 
-      <!-- Badge case — earned lit, locked dimmed. Earning is pure history,
-           so the case can never disagree with the record above it. -->
-      <section class="record-section">
-        <h3 class="section-title">BADGE CASE <span class="badge-count">{{ earnedIds.size }}/{{ ACHIEVEMENTS.length }}</span></h3>
-        <div class="badge-grid">
-          <div
-            v-for="a in ACHIEVEMENTS"
-            :key="a.id"
-            class="badge-cell"
-            :class="{ earned: earnedIds.has(a.id) }"
-            :title="a.desc"
-          >
-            <span class="badge-title">{{ a.title.toUpperCase() }}</span>
-            <span class="badge-desc">{{ a.desc }}</span>
-          </div>
-        </div>
-      </section>
-
       <!-- Card backs — earn-only skins. Ownership derives from the record;
            only the equip choice is stored. -->
       <section class="record-section">
@@ -269,12 +254,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { usePlayerStats } from '../composables/usePlayerStats'
-import { ACHIEVEMENTS, earnedAchievements, type ResultRow } from '../utils/achievements'
 import { CARD_BACKS, equip, getEquippedId } from '../utils/cosmetics'
 import { useRetentionStore } from '../stores/retentionStore'
 import { useAuthStore } from '../stores/authStore'
 import { navigate } from '../utils/routes'
 import Button from './ui/Button.vue'
+import Badge from './Badge.vue'
 
 defineEmits<{
   (e: 'back'): void
@@ -294,16 +279,13 @@ const {
   totalCardsPlayed, totalSkipsDealt,
   totalUnoCalls, biggestStackSurvived,
   peakCardsEver, ruthlessness,
-  rank, nextRank, recentGames, avgGameDuration,
-  results,
+  badge, badgePoints, badgeProgress, recentGames, avgGameDuration,
 } = usePlayerStats()
-
-const earnedIds = computed(() => new Set(earnedAchievements(results.value as ResultRow[]).map(a => a.id)))
 
 const retention = useRetentionStore()
 const ownedSkinIds = computed(() => new Set(
   CARD_BACKS
-    .filter(s => s.unlocked({ wins: gamesWon.value, longestStreak: retention.longestStreak, earned: earnedIds.value }))
+    .filter(s => s.unlocked({ wins: gamesWon.value, longestStreak: retention.longestStreak, maxStackSurvived: biggestStackSurvived.value }))
     .map(s => s.id),
 ))
 const equippedId = ref(getEquippedId())
@@ -325,7 +307,7 @@ function formatDate(dateStr: string): string {
 }
 
 function getShareText() {
-  return `I'm a ${rank.value.title} in Open Mercy - ${winRate.value}% win rate across ${gamesPlayed.value} games. Think you can beat me?`
+  return `I'm a ${badge.value.title} in Open Mercy - ${winRate.value}% win rate across ${gamesPlayed.value} games. Think you can beat me?`
 }
 
 function renderShareCanvas() {
@@ -345,9 +327,9 @@ function renderShareCanvas() {
   ctx.font = 'bold 28px monospace'
   ctx.fillText('OPEN MERCY', 30, 55)
 
-  ctx.fillStyle = rank.value.color
+  ctx.fillStyle = badge.value.color
   ctx.font = 'bold 18px monospace'
-  ctx.fillText(rank.value.title.toUpperCase(), 30, 85)
+  ctx.fillText(badge.value.title.toUpperCase(), 30, 85)
 
   ctx.fillStyle = '#a1a1aa'
   ctx.font = '16px monospace'
@@ -610,6 +592,12 @@ function copyShareLink() {
   font-size: var(--text-base);
   letter-spacing: 0.1em;
 }
+.identity-badge-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
 
 .identity-progress {
   font-family: var(--font-mono);
@@ -617,6 +605,19 @@ function copyShareLink() {
   color: var(--text-muted);
   letter-spacing: 0.1em;
 }
+.identity-how {
+  display: block;
+  margin-top: var(--spacing-1);
+  background: none;
+  border: none;
+  padding: 0;
+  color: rgba(255, 204, 0, 0.75);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.identity-how:hover { color: #ffcc00; }
 
 .public-profile-link {
   align-self: flex-start;
@@ -787,55 +788,6 @@ function copyShareLink() {
 }
 
 /* RECENT GAMES */
-.badge-count {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-  letter-spacing: 0.1em;
-  margin-left: var(--spacing-2);
-}
-
-.badge-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--spacing-2);
-  margin-top: var(--spacing-3);
-}
-
-.badge-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--spacing-2);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: var(--radius-sm);
-  opacity: 0.35;
-}
-
-.badge-cell.earned {
-  opacity: 1;
-  border-color: rgba(255, 204, 0, 0.4);
-  background: rgba(255, 204, 0, 0.05);
-}
-
-.badge-title {
-  font-family: var(--font-display);
-  font-size: 0.7rem;
-  letter-spacing: 0.1em;
-  color: var(--text-primary);
-}
-
-.badge-cell.earned .badge-title {
-  color: var(--color-hazard);
-}
-
-.badge-desc {
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
-  color: var(--text-muted);
-  line-height: 1.3;
-}
-
 .skin-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));

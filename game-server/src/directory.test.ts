@@ -19,9 +19,30 @@ describe('normalizeDir', () => {
 })
 
 describe('dirCodes', () => {
-    it('orders oldest first so early rooms fill before new ones open', () => {
+    it('orders oldest first among equally-full rooms', () => {
         const codes = dirCodes({ NEW: NOW + 5000, OLD: NOW, MID: NOW + 1000 })
         expect(codes).toEqual(['OLD', 'MID', 'NEW'])
+    })
+
+    it('sorts on connected players, not abandoned roster seats', () => {
+        // Roster entries outlive closed tabs until GC; a room with one live
+        // player and three ghosts must not outrank a room of three people.
+        const codes = dirCodes({
+            GHOSTS: { at: NOW, players: 4, connected: 1, status: 'lobby' as const },
+            LIVE: { at: NOW + 1000, players: 3, connected: 3, status: 'lobby' as const },
+        })
+        expect(codes).toEqual(['LIVE', 'GHOSTS'])
+    })
+
+    it('fills the fullest room first so players concentrate', () => {
+        // One player per room is the failure mode: three lonely lobbies
+        // instead of one game about to start.
+        const codes = dirCodes({
+            LONELY: { at: NOW, players: 1, status: 'lobby' as const },
+            ALMOST: { at: NOW + 5000, players: 3, status: 'lobby' as const },
+            PAIR: { at: NOW + 1000, players: 2, status: 'lobby' as const },
+        })
+        expect(codes).toEqual(['ALMOST', 'PAIR', 'LONELY'])
     })
 
     it('still works on a directory of bare timestamps', () => {
@@ -37,6 +58,24 @@ describe('dirCodes', () => {
             OPEN: { at: NOW + 10, players: 1, inProgress: false },
         }
         expect(dirCodes(dir)).toEqual(['OPEN'])
+    })
+
+    it('never offers a finished room to quick match', () => {
+        // A finished game reports inProgress: false, so before `status`
+        // existed the room re-entered the pool at the head of the list and
+        // every quick-matcher landed in someone else's game-over.
+        const dir = {
+            DEAD: { at: NOW, players: 2, inProgress: false, status: 'finished' as const },
+            OPEN: { at: NOW + 10, players: 1, inProgress: false, status: 'lobby' as const },
+        }
+        expect(dirCodes(dir)).toEqual(['OPEN'])
+    })
+
+    it('filters a playing room by status even when inProgress lags', () => {
+        const dir = {
+            RUNNING: { at: NOW, players: 4, inProgress: false, status: 'playing' as const },
+        }
+        expect(dirCodes(dir)).toEqual([])
     })
 
     it('treats a legacy entry with no flag as joinable', () => {
@@ -85,7 +124,7 @@ describe('liveTables', () => {
         const out = liveTables({ AAAA: room({ skins: ['neon'] }) }, NOW)
         const keys = Object.keys(out[0]!)
         expect(keys.sort()).toEqual(
-            ['code', 'inProgress', 'mode', 'players', 'seatsFree', 'skins'].sort(),
+            ['code', 'inProgress', 'mode', 'players', 'seatsFree', 'skins', 'status'].sort(),
         )
         // 'players' is a legitimate key, so match only the words that would
         // actually mean a leak. No /i with a [A-Z] class — the flag cancels it.
@@ -96,5 +135,22 @@ describe('liveTables', () => {
         // Bare-number entries have no player count, so they are not "live"
         // until their room reports one. Better an empty strip than a lie.
         expect(liveTables({ OLD: NOW }, NOW)).toEqual([])
+    })
+
+    it('hides finished rooms — a dead game is not an invitation', () => {
+        const out = liveTables({
+            DEAD: room({ status: 'finished' as const }),
+            LIVE: room({ status: 'lobby' as const }),
+        }, NOW)
+        expect(out.map((t) => t.code)).toEqual(['LIVE'])
+    })
+
+    it('derives status for a legacy entry that predates the field', () => {
+        const out = liveTables({
+            WAITING: room(),
+            RUNNING: room({ players: 4, inProgress: true }),
+        }, NOW)
+        expect(out.find((t) => t.code === 'WAITING')?.status).toBe('lobby')
+        expect(out.find((t) => t.code === 'RUNNING')?.status).toBe('playing')
     })
 })
