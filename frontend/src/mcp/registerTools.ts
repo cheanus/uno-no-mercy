@@ -255,7 +255,8 @@ export function registerMcpTools(pinia: Pinia): void {
         if (!isMyTurn()) return { action: 'wait_for_turn', options: null }
         if (pendingDrawnPlayable()) {
             // A drawn playable card (wild or not): play it (only that card,
-            // with a color for non-roulette wilds) or pass. A roulette's
+            // with a color for non-roulette wilds) or pass — a discardAll just
+            // drawn goes out alone (no same-colored riders). A roulette's
             // color is chosen by the VICTIM after the play, not the player.
             const card = pendingDrawnPlayable()!
             return {
@@ -630,7 +631,7 @@ export function registerMcpTools(pinia: Pinia): void {
         {
             name: 'play_card',
             description:
-                'Play a card from your hand by id. For wild cards (EXCEPT a wild Color Roulette, whose color the victim names after the play) you must also pass a color. The move is rejected if it is not in your current legal moves. For a discardAll card you may pass discard_all_dump: the ids of the SAME-COLORED hand cards to discard along with it (any subset; empty list = the discardAll goes out alone; omit it = take every same-colored card).',
+                'Play a card from your hand by id. For wild cards (EXCEPT a wild Color Roulette, whose color the victim names after the play) you must also pass a color. The move is rejected if it is not in your current legal moves. For a discardAll card you may pass discard_all_dump: the ids of the SAME-COLORED hand cards to discard along with it (any subset; empty list = the discardAll goes out alone; omit it = take every same-colored card). A card you just DREW (required_action play_or_pass_drawn) always goes out alone — discard_all_dump is ignored for it.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -662,7 +663,11 @@ export function registerMcpTools(pinia: Pinia): void {
                 // play — the player never names it (the engine ignores it).
                 if (card.color === 'wild' && card.type !== 'wildColorRoulette') chosen = requireColor(args.color)
                 let dump: string[] | undefined
-                if (args.discard_all_dump !== undefined) {
+                if (drawn) {
+                    // The drawn card goes out single: a discardAll just drawn
+                    // takes no riders, so discard_all_dump is ignored here.
+                    dump = card.type === 'discardAll' ? [] : undefined
+                } else if (args.discard_all_dump !== undefined) {
                     if (card.type !== 'discardAll' || !Array.isArray(args.discard_all_dump)) {
                         throw new Error('discard_all_dump applies only to a discardAll card.')
                     }

@@ -316,6 +316,31 @@ describe('wildColorRoulette color ownership', () => {
     })
 })
 
+describe('drawn discardAll goes out single', () => {
+    it('strips discard_all_dump from a drawn play — the DA rides alone', async () => {
+        const ws = await joinRoom()
+        const da = card('c-da', 'red', 'discardAll')
+        const rider = card('c-r3', 'red', 'number', 3)
+        ws.receive({ t: 'snapshot', seq: 1, game: playingView({
+            you: { userId: 'me', seat: 0, hand: [red5, da, rider] },
+            pendingDrawnPlayableCard: da,
+        }) })
+
+        const playing = mcp.callTool('play_card', { card_id: 'c-da', discard_all_dump: ['c-r3'] })
+        // House rule: the drawn card is played alone — the rider never joins.
+        expect(ws.lastSent()).toMatchObject({
+            t: 'intent',
+            action: { kind: 'PLAY_CARD', cardId: 'c-da', discardAllDump: [] },
+        })
+        ws.receive({ t: 'snapshot', seq: 2, game: playingView({
+            currentPlayerId: 'opp',
+            discardTop: da,
+            you: { userId: 'me', seat: 0, hand: [red5, rider] },
+        }) })
+        await playing
+    })
+})
+
 describe('state humanization', () => {
     it('exposes skip_stack, the agent identity, and opponent elimination', async () => {
         const ws = await joinRoom()

@@ -370,6 +370,37 @@ describe('DRAW (single-card house rule)', () => {
         expect(game.engine.currentPlayerIndex).toBe(0)
     })
 
+    it('a drawn discardAll goes out single — no same-colored riders without a dump', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const da = card('d-da', 'red', 'discardAll')
+        rig(game, [card('h-r3', 'red', 'number', 3), card('h-r9', 'red', 'number', 9)],
+            card('top5', 'red', 'number', 5), 'red', [da])
+
+        expect(applyIntent(game, 'p-0', { kind: 'DRAW' }).ok).toBe(true)
+        expect(game.pendingDrawnPlayableCardId).toBe('d-da')
+
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'd-da' })
+
+        expect(res.ok).toBe(true)
+        // House rule: a drawn card is played alone — the red hand cards stay.
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-r3', 'h-r9'])
+        expect(engine.topCard(game.engine)!.id).toBe('d-da')
+        expect(res.events[0]).toMatchObject({ t: 'CARD_PLAYED', card: da })
+        expect((res.events[0] as GameEvent & { dumpedCards?: Card[] }).dumpedCards).toBeUndefined()
+    })
+
+    it('a drawn discardAll ignores a client-sent dump', () => {
+        const game = makeGame([seat('p-0'), seat('p-1')])
+        const da = card('d-da', 'red', 'discardAll')
+        rig(game, [card('h-r3', 'red', 'number', 3)], card('top5', 'red', 'number', 5), 'red', [da])
+
+        expect(applyIntent(game, 'p-0', { kind: 'DRAW' }).ok).toBe(true)
+        const res = applyIntent(game, 'p-0', { kind: 'PLAY_CARD', cardId: 'd-da', discardAllDump: ['h-r3'] })
+
+        expect(res.ok).toBe(true)
+        expect(game.engine.players[0]!.hand.map(c => c.id)).toEqual(['h-r3'])
+    })
+
     it('PLAY_CARD of the parked drawn card works; of a hand card is rejected', () => {
         const game = makeGame([seat('p-0'), seat('p-1')])
         const r5 = card('r5', 'red', 'number', 5)

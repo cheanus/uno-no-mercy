@@ -638,13 +638,14 @@ export const useGameStore = defineStore('game', () => {
                     return
                 }
                 if (p.isBot) {
-                    // Bots always take the play (single card, never chained).
+                    // Bots always take the play (single card, never chained —
+                    // a drawn discardAll takes no same-colored riders).
                     setTimeout(() => {
                         if (p?.isEliminated || gameState.value === 'GAME_OVER') {
                             if (gameState.value !== 'GAME_OVER') advanceTurn()
                             return
                         }
-                        playerActionPlayCard(card)
+                        playerActionPlayCard(card, undefined, card.type === 'discardAll' ? [] : undefined)
                     }, TIMINGS.drawnPlayableAutoPlay)
                     return
                 }
@@ -658,13 +659,14 @@ export const useGameStore = defineStore('game', () => {
     }
 
     // House rule: a drawn playable card may be played — only that card, never
-    // chained with the hand. A wild needs the chosen color (the view opens the
-    // color picker before calling this).
+    // chained with the hand (a drawn discardAll goes out alone, no riders).
+    // A wild needs the chosen color (the view opens the color picker before
+    // calling this).
     function playDrawnCard(color?: CardColor) {
         const card = pendingDrawnPlayCard.value
         if (!card) return
         pendingDrawnPlayCard.value = null
-        playerActionPlayCard(card, color)
+        playerActionPlayCard(card, color, card.type === 'discardAll' ? [] : undefined)
     }
 
     // Or passed: the turn simply moves on.

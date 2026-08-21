@@ -190,18 +190,20 @@ export function applyIntent(game: GameRecord, userId: string, action: IntentActi
             if (s.turnState === 'STACKING_SKIP' && card.type !== 'skip' && !twoPlayerReverse) return invalid
             // After a draw-one, the only playable card is the one just drawn
             // (play-or-pass): everything else is blocked until PASS_TURN.
-            if (game.pendingDrawnPlayableCardId) {
+            const drawnPlay = !!game.pendingDrawnPlayableCardId
+            if (drawnPlay) {
                 if (action.cardId !== game.pendingDrawnPlayableCardId) return invalid
                 game.pendingDrawnPlayableCardId = null
             }
-            // Discard All dump (house rule): an optional subset of the
-            // same-colored hand cards to take with it. Every id must be in the
-            // hand and match the DA's color; anything else is a bad intent.
-            // Undefined keeps the classic all-of-them dump. The riders are
-            // captured BEFORE playCard removes them so the wire event can
-            // reveal the whole batch to the table.
-            let dump: string[] | undefined
-            if (action.discardAllDump !== undefined) {
+            // Discard All dump (house rule): a hand play may carry an optional
+            // subset of the same-colored hand cards (every id must be in the
+            // hand and match the DA's color; anything else is a bad intent;
+            // undefined keeps the classic all-of-them dump). A drawn play goes
+            // out SINGLE — a discardAll that was just drawn takes no riders,
+            // whatever the client sent. The riders are captured BEFORE playCard
+            // removes them so the wire event can reveal the whole batch.
+            let dump: string[] | undefined = drawnPlay && card.type === 'discardAll' ? [] : undefined
+            if (!drawnPlay && action.discardAllDump !== undefined) {
                 if (!Array.isArray(action.discardAllDump) || card.type !== 'discardAll') return invalid
                 dump = action.discardAllDump
                 const handRip = engine.currentPlayer(s)

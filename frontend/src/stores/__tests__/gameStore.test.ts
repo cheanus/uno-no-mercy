@@ -533,3 +533,34 @@ describe('daily and ladder analytics', () => {
         expect(track).not.toHaveBeenCalledWith('daily_finished', expect.anything())
     })
 })
+
+/**
+ * House rule: a drawn playable card is played SINGLE — a discardAll just
+ * drawn goes out alone, never carrying same-colored hand cards (the pre-fix
+ * call sites passed no dump, and an undefined dump means "take them all").
+ */
+describe('drawn discardAll is played single', () => {
+    it('goes out alone — same-colored hand cards stay', () => {
+        const store = useGameStore()
+        const da: Card = { id: 'c-da', color: 'red', type: 'discardAll' }
+        const rider: Card = { id: 'c-r3', color: 'red', type: 'number', value: 3 }
+        store.players = [makePlayer('p-0', 'You', [rider]), makePlayer('p-1', 'Bot')]
+        store.gameState = 'PLAYING'
+        store.turnState = 'WAITING_FOR_ACTION'
+        store.currentPlayerIndex = 0
+        store.discardPile = [red5]
+        store.currentColor = 'red'
+        store.drawStack = 0
+        store.isDealing = false
+        store.deck = [da]
+
+        store.drawCardsForCurrentPlayer()
+        expect(store.pendingDrawnPlayCard?.id).toBe('c-da')
+
+        store.playDrawnCard()
+
+        expect(store.pendingDrawnPlayCard).toBeNull()
+        expect(store.players[0]!.hand.map(c => c.id)).toEqual(['c-r3'])
+        expect(store.discardPile[store.discardPile.length - 1]!.id).toBe('c-da')
+    })
+})

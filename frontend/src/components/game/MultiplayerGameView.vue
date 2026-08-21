@@ -1060,6 +1060,9 @@ function handleDiscardAllDump(dumpIds: string[]) {
 // (skip on a skip; reverse on a 2p reverse token) — anything else must ACCEPT.
 function canPlayFromHand(card: Card): boolean {
   if (!isMyTurn.value) return false
+  // A drawn card decision window blocks hand plays entirely (mirrors the
+  // single-player view) — the drawn card is played via PLAY IT only.
+  if (mpStore.pendingDrawnPlayableCard) return false
   if (turnState.value !== 'WAITING_FOR_ACTION' && turnState.value !== 'STACKING_SKIP') return false
   if (turnState.value === 'STACKING_SKIP' && card.type !== topCard.value?.type) return false
   if (!topCard.value) return false
@@ -1126,7 +1129,8 @@ async function handleSwapPlayer(playerId: string) {
 
 // Handlers for a just-drawn playable card: play it (only it) or pass. A wild
 // (non-roulette) needs the color first; roulette color is chosen by the victim
-// post-play, exactly like from the hand.
+// post-play, exactly like from the hand. A drawn discardAll goes out ALONE —
+// empty dump, never with same-colored hand cards (the server enforces this).
 async function handlePlayDrawn() {
   const card = mpStore.pendingDrawnPlayableCard
   if (!card) return
@@ -1135,7 +1139,7 @@ async function handlePlayDrawn() {
     return
   }
   mpStore.suppressDiscardSlam = true
-  await mpStore.playCard(card)
+  await mpStore.playCard(card, undefined, card.type === 'discardAll' ? [] : undefined)
 }
 
 async function handleDrawnWildSelect(color: CardColor) {
